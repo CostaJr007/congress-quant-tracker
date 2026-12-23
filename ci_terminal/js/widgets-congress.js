@@ -389,20 +389,23 @@ window.GMT = window.GMT || {};
       const dateField = p.wireDateField || "filing";
 
       members.forEach(g => {
-        const open = memberIsOpen(g);
+        const isSelected = Boolean(p.focusPolitician && g.name && p.focusPolitician.toLowerCase() === g.name.toLowerCase());
         const heavy = g.trades.length >= MIN_BLOCK;
         const tkrPreview = g.tickers.slice(0, 8).join(" ") + (g.tickers.length > 8 ? " +" + (g.tickers.length - 8) : "");
 
-        const card = el("div", { class: "member-card" + (heavy ? " heavy" : "") + (open ? " open" : "") });
+        const card = el("div", {
+          class: "member-card" + (heavy ? " heavy" : "") + (isSelected ? " open" : ""),
+          style: isSelected ? "border-color:var(--org);background:#120d05" : ""
+        });
 
         const head = el("div", {
           class: "member-card-head",
           tabindex: "0",
           role: "button",
-          "aria-expanded": open
+          "aria-pressed": isSelected ? "true" : "false",
+          style: "cursor:pointer"
         });
 
-        head.appendChild(el("span", { class: "chev", text: open ? "▾" : "▸" }));
         head.appendChild(renderAvatar(g, 44));
 
         const meta = el("div", { class: "member-meta" });
@@ -418,52 +421,34 @@ window.GMT = window.GMT || {};
             ` · <span class="dn">${g.sells} sell</span>` +
             (g.last_filed ? ` · filed ${U.esc(fmtDate(g.last_filed, true))}` : "")
         }));
-        if (!open) {
-          meta.appendChild(el("div", {
-            class: "member-tickers dim",
-            title: g.tickers.join(", "),
-            text: tkrPreview
-          }));
-        }
+        meta.appendChild(el("div", {
+          class: "member-tickers dim",
+          title: g.tickers.join(", "),
+          text: tkrPreview
+        }));
         head.appendChild(meta);
-        head.appendChild(el("span", { class: "expand-hint faint", text: open ? "hide" : "expand" }));
+        head.appendChild(el("span", {
+          class: "expand-hint",
+          style: isSelected ? "color:var(--org);font-weight:800" : "color:var(--faint)",
+          text: isSelected ? "BOOK ▸" : "open ▸"
+        }));
 
-        head.addEventListener("click", () => {
-          G.state.wireExpand = G.state.wireExpand || {};
-          G.state.wireExpand[g.key] = !open;
-          G.app.rerender("cwire");
-        });
-        head.addEventListener("dblclick", e => {
-          e.preventDefault();
+        const openBook = () => {
           focusPol(g.name);
+          G.app.rerender("cwire");
+        };
+        head.addEventListener("click", openBook);
+        head.addEventListener("keydown", e => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBook(); }
         });
         card.appendChild(head);
-
-        if (open) {
-          const bodyTrades = el("div", { class: "member-card-body" });
-          // action row
-          const acts = el("div", { class: "toolbar", style: "padding:2px 6px" });
-          acts.appendChild(el("button", {
-            text: "OPEN BOOK",
-            class: "on",
-            onclick: e => { e.stopPropagation(); focusPol(g.name); }
-          }));
-          acts.appendChild(el("span", {
-            class: "faint", style: "font-size:9px",
-            text: g.tickers.length + " tickers · click row → chart"
-          }));
-          bodyTrades.appendChild(acts);
-          bodyTrades.appendChild(renderTradeTable(g.trades, dateField));
-          card.appendChild(bodyTrades);
-        }
-
         scroller.appendChild(card);
       });
 
       body.appendChild(scroller);
       body.appendChild(el("div", {
         class: "faint", style: "font-size:8px;padding:2px 8px",
-        text: "> cards = members in this month · expand for trades · OPEN BOOK / dbl-click → politician desk"
+        text: "> click member → open in 14 POLITICIAN BOOK"
       }));
     }
   };
@@ -676,18 +661,18 @@ window.GMT = window.GMT || {};
       scroller.appendChild(el("div", {
         class: "org", style: "font-size:9px;font-weight:800;padding:2px 2px 2px", text: "ASSETS (last trade)"
       }));
-      const tbl = el("table", { class: "tbl compact" });
-      tbl.innerHTML = "<thead><tr><th>TKR</th><th>TX DATE</th><th>SIDE</th><th>#</th><th>B/S</th><th>FILED</th></tr></thead>";
+      const tbl = el("table", { class: "tbl compact", style: "width:100%;font-size:10px" });
+      tbl.innerHTML = "<thead><tr><th>TKR</th><th>TX</th><th>SIDE</th><th>#</th><th>B/S</th><th style='text-align:right;padding-right:6px'>FILED</th></tr></thead>";
       const tb = el("tbody");
       (book.tickers || []).forEach(t => {
         const tr = el("tr", { "data-click": "1", title: "open chart · last trade " + (t.last_trade_date || "—") });
         tr.innerHTML =
           `<td class="org" style="font-weight:800">${U.esc(t.ticker)}</td>` +
-          `<td class="num" style="color:var(--ink);font-weight:700">${U.esc(fmtDate(t.last_trade_date, true))}</td>` +
+          `<td class="num" style="color:var(--ink);font-weight:700;white-space:nowrap">${U.esc(fmtDate(t.last_trade_date, true))}</td>` +
           `<td class="${t.last_side === "BUY" ? "up" : "dn"}">${U.esc(t.last_side || "—")}</td>` +
           `<td class="num dim">${t.trades}</td>` +
           `<td class="num dim">${t.buys || 0}/${t.sells || 0}</td>` +
-          `<td class="faint">${U.esc(fmtDate(t.last_filing_date, true))}</td>`;
+          `<td class="faint" style="text-align:right;padding-right:6px;white-space:nowrap">${U.esc(fmtDate(t.last_filing_date, true))}</td>`;
         tr.addEventListener("click", () => {
           // open asset with this member's last trade date on chart
           focusTicker(t.ticker, t.last_trade_date || t.last_filing_date || null);
