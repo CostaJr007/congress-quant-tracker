@@ -100,12 +100,32 @@ window.GMT = window.GMT || {};
           };
         })
         .catch(err => {
-          status.live.state = "ERROR";
-          status.live.error = String(err && err.message || err);
-          status.live.fallback = "live market failed → DEMO";
-          status.live.latencyMs = Math.round(performance.now() - t0);
-          emit();
-          throw err;
+          const snapName = dataset === "sectors" ? "sectors_mkt" : dataset;
+          return U.fetchJson("snapshot/" + encodeURIComponent(snapName) + ".json", 8000)
+            .then(j => {
+              status.live.state = "OK";
+              status.live.lastSuccess = U.nowIso();
+              status.live.error = null;
+              status.live.fallback = "static snapshot";
+              emit();
+              return {
+                data: j.data,
+                prov: {
+                  adapter: "snapshot", source: "ci-terminal snapshot",
+                  asof: j.asof || U.nowIso(), mode: "SNAP",
+                  latencyMs: Math.round(performance.now() - t0), error: null, fallback: "static snapshot",
+                  convention: j.convention || "cached yfinance snapshot"
+                }
+              };
+            })
+            .catch(() => {
+              status.live.state = "ERROR";
+              status.live.error = String(err && err.message || err);
+              status.live.fallback = "live market failed → DEMO";
+              status.live.latencyMs = Math.round(performance.now() - t0);
+              emit();
+              throw err;
+            });
         });
     }
   };
@@ -200,6 +220,30 @@ window.GMT = window.GMT || {};
         emit();
         return j;
       }).catch(err => {
+        const clean = String(path || "").split("?")[0];
+        let snapFile = null;
+        if (clean.endsWith("/congress/months")) snapFile = "snapshot/months.json";
+        else if (clean.endsWith("/congress/summary")) snapFile = "snapshot/summary.json";
+        else if (clean.endsWith("/congress/sectors")) snapFile = "snapshot/sectors.json";
+        else if (clean.endsWith("/congress/sector")) snapFile = "snapshot/sector.json";
+        else if (clean.endsWith("/congress/wire")) snapFile = "snapshot/wire.json";
+        if (snapFile) {
+          return U.fetchJson(snapFile, 8000).then(j => {
+            status.congressLive.state = "OK";
+            status.congressLive.lastSuccess = U.nowIso();
+            status.congressLive.error = null;
+            status.congressLive.fallback = "static snapshot";
+            emit();
+            return j;
+          }).catch(() => {
+            status.congressLive.state = "ERROR";
+            status.congressLive.error = String(err && err.message || err);
+            status.congressLive.fallback = "congress live failed → DEMO";
+            status.congressLive.latencyMs = Math.round(performance.now() - t0);
+            emit();
+            throw err;
+          });
+        }
         status.congressLive.state = "ERROR";
         status.congressLive.error = String(err && err.message || err);
         status.congressLive.fallback = "congress live failed → DEMO";

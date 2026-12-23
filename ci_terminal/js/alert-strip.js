@@ -186,6 +186,12 @@ window.GMT = window.GMT || {};
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       })
+      .catch(function () {
+        return fetch("snapshot/dashboard.json").then(function (r) {
+          if (!r.ok) throw new Error("Snapshot HTTP " + r.status);
+          return r.json();
+        });
+      })
       .then(function (data) { renderStrip(data); })
       .catch(function () { renderStrip(null); });
   }
