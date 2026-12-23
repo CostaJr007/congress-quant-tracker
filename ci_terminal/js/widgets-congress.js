@@ -322,6 +322,22 @@ window.GMT = window.GMT || {};
       });
       filterBar.appendChild(segSide);
 
+      // 4. ASSET CLASS GROUP (separate unlisted bonds/T-Bills XX* from listed stocks/ETFs)
+      if (!p.wireAssets) p.wireAssets = "listed";
+      const segAsset = el("div", { class: "seg", style: "display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:2px;padding:1px;background:#050505" });
+      segAsset.appendChild(el("span", { class: "faint", style: "font-size:9px;font-weight:800;padding:2px 5px;color:var(--org)", text: "TYPE:" }));
+      [["STOCKS/ETFS", "listed", "Hide unlisted bonds/T-Bills (XX*)"], ["BONDS/UNLISTED", "bonds", "Show only unlisted bonds/T-Bills (XX*)"], ["ALL", "all", "Show stocks, ETFs and unlisted bonds"]].forEach(([lab, v, title]) => {
+        const on = (p.wireAssets || "listed") === v;
+        segAsset.appendChild(el("button", {
+          class: on ? "on" : "",
+          style: (on ? "background:var(--org);color:#000;font-weight:800;" : "") + "font-size:9px;padding:2px 6px",
+          text: lab,
+          title: title,
+          onclick: () => { p.wireAssets = v; G.app.savePrefs(); G.app.rerender("cwire"); G.app.rerender("polbook"); }
+        }));
+      });
+      filterBar.appendChild(segAsset);
+
       body.appendChild(filterBar);
 
       /* search member / ticker */
@@ -359,15 +375,22 @@ window.GMT = window.GMT || {};
 
       /* summary */
       const sum = G.datasets.congressSummary;
+      const assetMode = p.wireAssets || "listed";
+      const isUnlistedRow = r => /^XX[A-Z0-9]{4,}$/i.test(String(r.ticker || ""));
+      const visibleRows = assetMode === "listed"
+        ? rows.filter(r => !isUnlistedRow(r))
+        : (assetMode === "bonds" ? rows.filter(isUnlistedRow) : rows);
+      const hiddenBondsCount = assetMode === "listed" ? (rows.length - visibleRows.length) : 0;
       const label = p.wireMonth
         ? ((active && active.label) || p.wireMonth)
         : "ALL MONTHS";
-      const members = groupByMember(rows);
+      const members = groupByMember(visibleRows);
       body.appendChild(el("div", {
         class: "pad", style: "font-size:10px;padding:4px 8px;border-bottom:1px solid var(--line)",
         html: `<b class="org">${U.esc(label)}</b> · ` +
           `<b>${members.length}</b> members · ` +
-          `<b>${meta.total != null ? meta.total : rows.length}</b> trades` +
+          `<b>${assetMode === "all" && meta.total != null ? meta.total : visibleRows.length}</b> trades` +
+          (hiddenBondsCount ? ` · <span class="faint">${hiddenBondsCount} bonds/unlisted sep.</span>` : "") +
           (sum ? ` · age ${sum.data_age_days != null ? sum.data_age_days + "d" : "?"}` : "")
       }));
 
@@ -379,8 +402,8 @@ window.GMT = window.GMT || {};
         return;
       }
 
-      if (!rows.length) {
-        body.appendChild(el("div", { class: "pad dim", text: "> no members/trades for this month" }));
+      if (!visibleRows.length) {
+        body.appendChild(el("div", { class: "pad dim", text: "> no " + (assetMode === "bonds" ? "unlisted bonds" : "listed stocks/ETFs") + " for this filter" }));
         return;
       }
 
@@ -650,9 +673,18 @@ window.GMT = window.GMT || {};
         body.appendChild(el("div", { class: "pad dim", text: "> no politician selected" }));
         return;
       }
+      const assetMode = (G.state.prefs && G.state.prefs.wireAssets) || "listed";
+      const isUnlistedTk = tk => /^XX[A-Z0-9]{4,}$/i.test(String(tk || ""));
+      const shownTickers = (book.tickers || []).filter(t =>
+        assetMode === "listed" ? !isUnlistedTk(t.ticker) : (assetMode === "bonds" ? isUnlistedTk(t.ticker) : true)
+      );
+      const shownTrades = (book.recent_trades || []).filter(t =>
+        assetMode === "listed" ? !isUnlistedTk(t.ticker) : (assetMode === "bonds" ? isUnlistedTk(t.ticker) : true)
+      );
+      const hiddenTk = (book.tickers || []).length - shownTickers.length;
       body.appendChild(el("div", {
         class: "pad faint", style: "font-size:9px",
-        text: `${book.trades_total || 0} trades · ${book.unique_tickers || 0} tickers · dates = trade date (TX)`
+        text: `${shownTrades.length} trades · ${shownTickers.length} tickers · ${assetMode === "bonds" ? "BONDS/UNLISTED" : (assetMode === "all" ? "ALL ASSETS" : "STOCKS/ETFS")}${hiddenTk && assetMode === "listed" ? ` (${hiddenTk} bonds/unlisted sep.)` : ""} · dates = trade date (TX)`
       }));
 
       const scroller = el("div", { class: "wire-scroll" });
@@ -664,7 +696,7 @@ window.GMT = window.GMT || {};
       const tbl = el("table", { class: "tbl compact", style: "width:100%;font-size:10px" });
       tbl.innerHTML = "<thead><tr><th>TKR</th><th>TX</th><th>SIDE</th><th>#</th><th>B/S</th><th style='text-align:right;padding-right:6px'>FILED</th></tr></thead>";
       const tb = el("tbody");
-      (book.tickers || []).forEach(t => {
+      shownTickers.forEach(t => {
         const tr = el("tr", { "data-click": "1", title: "open chart · last trade " + (t.last_trade_date || "—") });
         tr.innerHTML =
           `<td class="org" style="font-weight:800">${U.esc(t.ticker)}</td>` +
@@ -683,14 +715,14 @@ window.GMT = window.GMT || {};
       scroller.appendChild(tbl);
 
       /* full trade list with both dates */
-      if (book.recent_trades && book.recent_trades.length) {
+      if (shownTrades.length) {
         scroller.appendChild(el("div", {
           class: "org", style: "font-size:9px;font-weight:800;padding:8px 2px 2px", text: "ALL TRADES (this member)"
         }));
         const rt = el("table", { class: "tbl compact" });
         rt.innerHTML = "<thead><tr><th>TX DATE</th><th>FILED</th><th>SIDE</th><th>TKR</th><th>AMT</th><th>SCR</th></tr></thead>";
         const rtb = el("tbody");
-        book.recent_trades.forEach(t => {
+        shownTrades.forEach(t => {
           const tr = el("tr", { "data-click": "1" });
           tr.innerHTML =
             `<td class="num" style="font-weight:700">${U.esc(fmtDate(t.trade_date, true))}</td>` +
