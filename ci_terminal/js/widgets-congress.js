@@ -1051,16 +1051,20 @@ window.GMT = window.GMT || {};
     }
   };
 
-  /* ---------- O. FOCUSED ASSET CHART (candles default) ---------- */
+  /* ---------- O. FOCUSED ASSET CHART (line default + politician trade markers) ---------- */
   W.focuschart = {
-    num: "15", title: "FOCUSED ASSET · DAILY CANDLES", min: [5, 6],
+    num: "15", title: "FOCUSED ASSET · DAILY LINE", min: [5, 6],
     render(body) {
       const p = G.state.prefs;
       const tk = p.focusTicker || "—";
       const chart = G.datasets.focusChart;
       const prov = G.prov.focusChart;
-      // default candle mode
-      if (!p.chartStyle) p.chartStyle = "candle";
+      // Default to LINE chart (one-time migration from old candle default)
+      if (!p.chartStyle || p.chartStyleVersion !== 2) {
+        p.chartStyle = "line";
+        p.chartStyleVersion = 2;
+        G.app.savePrefs();
+      }
 
       const bar = el("div", { class: "toolbar" });
       bar.appendChild(el("span", { class: "org", style: "font-weight:800;font-size:13px", text: tk }));
@@ -1136,6 +1140,64 @@ window.GMT = window.GMT || {};
       body.appendChild(hi);
 
       const box = el("div", { class: "chart-box", "aria-label": tk + " " + styleLabel + " chart" });
+
+      // Collect all trades of the focused politician on this ticker (BUY NEW 2Y / ADD / SELL PART / FULL)
+      const tkUp = String(tk || "").toUpperCase();
+      const book = G.datasets.polbook;
+      const shortBadge = (side, hint) => {
+        if (hint === "partial_exit") return "PART";
+        if (hint === "full_exit") return "FULL";
+        if (hint === "new_2y") return "NEW2Y";
+        if (hint === "add") return "ADD";
+        return String(side || "").toUpperCase() === "BUY" ? "BUY" : "SELL";
+      };
+      const fullBadge = (side, hint) => {
+        if (hint === "partial_exit") return "SELL · PART";
+        if (hint === "full_exit") return "SELL · FULL";
+        if (hint === "new_2y") return "BUY · NEW 2Y";
+        if (hint === "add") return "BUY · ADD";
+        return String(side || "").toUpperCase() === "BUY" ? "BUY" : "SELL";
+      };
+      const findClose = (iso) => {
+        if (!iso || !s.length) return null;
+        const b = s.find(row => row.d === iso) || s.find(row => row.d >= iso);
+        return b ? b.c : null;
+      };
+      const tradeEvents = (book && Array.isArray(book.recent_trades))
+        ? book.recent_trades
+            .filter(t => String(t.ticker || "").toUpperCase() === tkUp && t.trade_date)
+            .slice(0, 18)
+            .map(t => ({
+              date: String(t.trade_date).slice(0, 10),
+              side: String(t.side || "").toUpperCase(),
+              hint: t.position_hint || null,
+              label: fullBadge(t.side, t.position_hint),
+              shortLabel: shortBadge(t.side, t.position_hint),
+              price: findClose(String(t.trade_date).slice(0, 10)),
+              amount: t.amount || ""
+            }))
+            .sort((a, b) => a.date.localeCompare(b.date))
+        : [];
+
+      // Compact date + price chip strip for every plotted trade on this ticker
+      if (tradeEvents.length) {
+        const strip = el("div", {
+          style: "display:flex;flex-wrap:wrap;gap:4px;padding:2px 8px 4px;border-bottom:1px solid var(--line)"
+        });
+        tradeEvents.slice(-8).forEach(ev => {
+          const isBuy = ev.side === "BUY";
+          const col = isBuy ? "#00C176" : "#FF4D4F";
+          const bg = isBuy ? "rgba(0,193,118,0.10)" : "rgba(255,77,79,0.10)";
+          strip.appendChild(el("span", {
+            class: "chip",
+            title: `${ev.label} · ${ev.date}${ev.amount ? " · " + ev.amount : ""}`,
+            style: `font-size:9px;font-weight:700;color:${col};background:${bg};border:1px solid ${col};white-space:nowrap`,
+            text: `${isBuy ? "▲" : "▼"} ${ev.label} · ${fmtDate(ev.date)}${ev.price != null ? " · $" + U.fmtNum(ev.price, 2) : ""}`
+          }));
+        });
+        body.appendChild(strip);
+      }
+
       body.appendChild(box);
       requestAnimationFrame(() => {
         const draw = p.chartStyle === "line" ? G.charts.lineVolume : G.charts.candlestickVolume;
@@ -1144,6 +1206,7 @@ window.GMT = window.GMT || {};
           markDate: markDate,
           tradePrice: tradePrice,
           tradeType: tradeType,
+          tradeEvents: tradeEvents,
           aria: tk + " daily " + styleLabel.toLowerCase(),
           onPick: (i, pt) => pt && G.inspector.open("session", { sym: tk, bar: pt, index: i, total: s.length })
         });

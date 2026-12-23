@@ -54,6 +54,56 @@ window.GMT = window.GMT || {};
     }
   }
 
+  function drawTradeEvents(svg, s, n, x, y, padT, priceH, W, padR, events) {
+    if (!Array.isArray(events) || !events.length) return;
+    // Deduplicate slightly if multiple trades land on exact same day+side
+    const usedSlots = {};
+    events.forEach(ev => {
+      if (!ev || !ev.date) return;
+      let mi = -1;
+      for (let i = 0; i < n; i++) {
+        if (s[i].d === ev.date) { mi = i; break; }
+        if (s[i].d > ev.date) { mi = i; break; }
+      }
+      if (mi < 0 || mi >= n) return;
+      const bar = s[mi];
+      const price = bar.c;
+      const px = x(mi);
+      const py = y(price);
+      const isBuy = String(ev.side || "").toUpperCase() === "BUY";
+      const col = isBuy ? "#00C176" : "#FF4D4F";
+
+      // Subtle vertical dashed line
+      svg.appendChild(svgEl("line", {
+        x1: px, x2: px, y1: padT, y2: padT + priceH,
+        stroke: col, "stroke-width": 1, "stroke-dasharray": "2 3", opacity: "0.45"
+      }));
+
+      // Marker dot with native tooltip
+      const g = svgEl("g", {});
+      const title = svgEl("title", {});
+      title.textContent = `${ev.label || ev.side} · ${ev.date} · $${U.fmtNum(price, 2)}${ev.amount ? " · " + ev.amount : ""}`;
+      g.appendChild(title);
+      g.appendChild(svgEl("circle", {
+        cx: px, cy: py, r: 4, fill: col, stroke: "#000", "stroke-width": 1
+      }));
+
+      // Label above (BUY) or below (SELL), staggered when close
+      const bucket = Math.round(px / 70) + (isBuy ? "_B" : "_S");
+      const slot = usedSlots[bucket] || 0;
+      usedSlots[bucket] = slot + 1;
+      const anchor = px > W - padR - 65 ? "end" : (px < 65 ? "start" : "middle");
+      const offsetY = isBuy ? (-10 - slot * 11) : (16 + slot * 11);
+      const ly = Math.max(padT + 9, Math.min(padT + priceH - 4, py + offsetY));
+      const tx = svgEl("text", {
+        x: px, y: ly, fill: col, "font-size": 8, "font-weight": 800, "text-anchor": anchor
+      });
+      tx.textContent = `${isBuy ? "▲" : "▼"} ${ev.shortLabel || ev.side} $${U.fmtNum(price, 0)}`;
+      g.appendChild(tx);
+      svg.appendChild(g);
+    });
+  }
+
   /* ---------- line + volume chart with crosshair & arrow-key nav ----------
      series: [{d, o,h,l,c,v}] — no weekend/holiday filling: points are sessions only. */
   function lineVolume(container, opts) {
@@ -131,8 +181,13 @@ window.GMT = window.GMT || {};
       svg.appendChild(tTag);
     }
 
+    // Plot all politician trade events on this ticker (BUY NEW 2Y / ADD / SELL PART / FULL)
+    if (opts.tradeEvents && opts.tradeEvents.length) {
+      drawTradeEvents(svg, s, n, x, y, padT, priceH, W, padR, opts.tradeEvents);
+    }
+
     // optional trade-date vertical marker & execution dot (deputy trade execution)
-    if (opts.markDate) {
+    if (opts.markDate && !(opts.tradeEvents && opts.tradeEvents.length)) {
       let mi = -1;
       for (let i = 0; i < n; i++) {
         if (s[i].d === opts.markDate) { mi = i; break; }
@@ -310,8 +365,13 @@ window.GMT = window.GMT || {};
       svg.appendChild(tTag);
     }
 
+    // Plot all politician trade events on this ticker (BUY NEW 2Y / ADD / SELL PART / FULL)
+    if (opts.tradeEvents && opts.tradeEvents.length) {
+      drawTradeEvents(svg, s, n, x, y, padT, priceH, W, padR, opts.tradeEvents);
+    }
+
     // optional trade-date vertical marker & execution dot (deputy trade execution)
-    if (opts.markDate) {
+    if (opts.markDate && !(opts.tradeEvents && opts.tradeEvents.length)) {
       let mi = -1;
       for (let i = 0; i < n; i++) {
         if (s[i].d === opts.markDate) { mi = i; break; }
