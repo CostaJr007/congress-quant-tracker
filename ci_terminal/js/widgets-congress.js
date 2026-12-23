@@ -109,8 +109,10 @@ window.GMT = window.GMT || {};
     const list = [];
     if (g.photo_url) list.push(absUrl(g.photo_url));
     if (id) {
-      list.push(absUrl("/politicians/" + encodeURIComponent(id) + ".jpg"));
-      list.push("https://theunitedstates.io/images/congress/225x275/" + encodeURIComponent(id) + ".jpg");
+      const enc = encodeURIComponent(id);
+      list.push(absUrl("/politicians/" + enc + ".jpg"));
+      list.push("https://unitedstates.github.io/images/congress/225x275/" + enc + ".jpg");
+      list.push("https://bioguide.congress.gov/bioguide/photo/" + encodeURIComponent(id.charAt(0).toUpperCase()) + "/" + enc + ".jpg");
     }
     return list.filter((u, i, a) => u && a.indexOf(u) === i);
   }
