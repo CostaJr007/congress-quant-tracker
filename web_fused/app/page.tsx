@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ActivityChart, PartySplit } from "@/components/ActivityChart";
 import { Avatar } from "@/components/Avatar";
+import { DisclosureSpotlight } from "@/components/DisclosureSpotlight";
 import { PartyPill } from "@/components/PartyPill";
 import { StatCard } from "@/components/StatCard";
 import { EmptyState, ErrorState, LoadingState } from "@/components/States";
@@ -20,6 +21,9 @@ export default function DashboardPage() {
 
   const dist = data.signal_distribution || {};
   const range = data.data_range || { min_date: null, max_date: null };
+  const featured = data.featured_alerts?.length
+    ? data.featured_alerts
+    : (data.recent_trades || []).slice(0, 4);
 
   return (
     <>
@@ -50,6 +54,13 @@ export default function DashboardPage() {
           )}
         </div>
       </header>
+
+      <DisclosureSpotlight
+        alerts={featured}
+        title="Disclosure Alert in Focus"
+        viewAllHref="/signals"
+        viewAllLabel="All signals"
+      />
 
       <div className="grid stats">
         <StatCard

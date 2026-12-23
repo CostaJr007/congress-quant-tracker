@@ -379,6 +379,8 @@ TEXT:
         except Exception as e:
             last_err = e
             logger.warning("Groq parse failed: %s", e)
+            if "404" in str(e) or "401" in str(e):
+                break
             time.sleep(1)
     if last_err:
         logger.warning("Groq gave up: %s", last_err)
@@ -472,14 +474,32 @@ def parse_house_ptr(pdf_path: Path, filing_meta: dict | None = None) -> dict[str
     name = (filing_meta.get("name") or "").strip() or extract_member_name(text)
 
     row_trades: list[dict] = []
+    vision_trades: list[dict] = []
+    doc_id = str(filing_meta.get("doc_id") or Path(pdf_path).stem)
     row_stats = {
         "rows_read": 0,
         "rows_without_side": 0,
         "rows_without_dates": 0,
         "form_pages": 0,
         "forms_with_type_columns": 0,
+        "vision_cached_pages": 0,
     }
+    from congress_quant_tracker.parsers.subq_vision import (
+        load_cached_page,
+        normalize_vision_trades,
+    )
+
     for page in doc.pages:
+        cached_vision = load_cached_page(doc_id, page.page_number)
+        if cached_vision is not None:
+            row_stats["vision_cached_pages"] += 1
+            if cached_vision.get("member") and not (filing_meta.get("name") or "").strip():
+                name = str(cached_vision["member"]).strip()
+            vt = normalize_vision_trades(cached_vision)
+            if vt or cached_vision.get("is_cover_only"):
+                vision_trades.extend(vt)
+                row_stats["rows_read"] += len(vt)
+                continue
         if not page.text.strip():
             continue
         if page.method == "ocr":
@@ -508,13 +528,33 @@ def parse_house_ptr(pdf_path: Path, filing_meta: dict | None = None) -> dict[str
                         else:
                             row_stats["rows_without_dates"] += 1
                     continue
+                if geometry is not None and geometry.usable_amounts:
+                    # Preserve checked-box amount ranges even when type columns could not be verified
+                    for row in form_rows:
+                        parsed = parse_row(
+                            row.text,
+                            side=row.side,
+                            value_min=row.value_min,
+                            value_max=row.value_max,
+                            value_range=row.value_range,
+                            amount_column=row.amount_letter or "",
+                        )
+                        if parsed:
+                            row_trades.append(parsed)
+                            row_stats["rows_read"] += 1
+                        else:
+                            row_stats["rows_without_dates"] += 1
+                    continue
         page_trades = parse_rows(page.text)
         row_trades.extend(page_trades)
         row_stats["rows_read"] += len(page_trades)
 
     regex_trades = parse_trades_regex(text, filing_meta)
-    trades = merge_parsed_trades(row_trades, regex_trades)
-    method = _parse_method(row_trades, regex_trades, doc)
+    all_rows = merge_parsed_trades(vision_trades, row_trades) if vision_trades else row_trades
+    trades = merge_parsed_trades(all_rows, regex_trades)
+    method = _parse_method(all_rows, regex_trades, doc)
+    if vision_trades:
+        method = f"vision+{method}" if method not in ("empty", "unparsed") else "vision"
 
     # Groq when enabled and (few hits so far OR always if FORCE)
     groq_key = (settings.GROQ_API_KEY or "").strip()

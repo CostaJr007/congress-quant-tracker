@@ -139,9 +139,29 @@ def _split_type(head_tokens: list[str]) -> tuple[str | None, int | None, list[st
     return None, None, head_tokens
 
 
+FLEX_OPTION_TICKER = re.compile(
+    r"\b(?:CALL|PUT)\s*/\s*([A-Z][A-Z0-9.\-]{0,5}?)(?=(?:FLEX|EURO|AMER|\s|@|\d|$))",
+    re.I,
+)
+FLEX_STRIKE_OCR = re.compile(r"(@?\s*)(\d{1,4})([Oo])(?=(?:\s*EXP|\b))")
+
+
+def extract_flex_option_ticker(text: str) -> str:
+    """Extract underlying ticker from FLEX option strings like 'CALL/METAFLEXEUROPM690EXP'."""
+    if not text:
+        return ""
+    match = FLEX_OPTION_TICKER.search(text)
+    if not match:
+        return ""
+    candidate = match.group(1).upper()
+    if candidate in NOT_TICKERS:
+        return ""
+    return sanitize_ticker(candidate) or ""
+
+
 def _clean_asset_name(tokens: list[str]) -> str:
     # Check marks and the owner code land inside the asset-name cell on scans.
-    cleaned = [t for t in tokens if t.upper() not in ("X", "×")]
+    cleaned = [t for t in tokens if t.upper() not in ("X", "XX", "×")]
     while cleaned and (len(cleaned[-1]) == 1 or OWNER_TOKEN.match(cleaned[-1])):
         cleaned.pop()
     name = " ".join(cleaned)
@@ -159,6 +179,9 @@ def _extract_ticker(text: str, preferred: str = "") -> str:
     candidates = []
     if coded:
         candidates.append(coded.group(1))
+    flex = extract_flex_option_ticker(text)
+    if flex:
+        candidates.append(flex)
     if preferred:
         ticker = sanitize_ticker(preferred)
         if ticker:
@@ -245,6 +268,8 @@ def parse_row(
             break
 
     asset_name = _clean_asset_name(tokens)
+    if asset_name and ("CALL/" in asset_name.upper() or "PUT/" in asset_name.upper()):
+        asset_name = FLEX_STRIKE_OCR.sub(r"\g<1>\g<2>0", asset_name)
 
     # Wrapped name fragment: the piece right after the amount/code metadata on
     # the continuation line ("... $1,001 - $15,000" / "Stock (AMAT) [ST]").

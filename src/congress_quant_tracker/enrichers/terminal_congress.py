@@ -679,7 +679,12 @@ def build_returns_leaderboard(
     query = (
         session.query(Trade)
         .join(Politician, Politician.id == Trade.politician_id)
-        .filter(Trade.ticker.isnot(None), Trade.ticker != "", Trade.trade_date.isnot(None))
+        .filter(
+            Trade.ticker.isnot(None),
+            Trade.ticker != "",
+            ~Trade.ticker.like("XX____"),
+            Trade.trade_date.isnot(None),
+        )
         .order_by(desc(Trade.trade_date), desc(Trade.id))
     )
     if month and len(month) >= 7:
@@ -713,7 +718,7 @@ def build_returns_leaderboard(
     seen_tk: list[str] = []
     for r in rows_raw:
         tk = (r.get("ticker") or "").upper()
-        if tk and tk not in seen_tk:
+        if tk and not (tk.startswith("XX") and len(tk) == 6) and tk not in seen_tk:
             seen_tk.append(tk)
         if len(seen_tk) >= max_tk:
             break

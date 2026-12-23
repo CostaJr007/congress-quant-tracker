@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from congress_quant_tracker.common import (
     find_politician,
@@ -62,7 +62,7 @@ class SenatePipeline:
         log = UpdateLog(
             update_type="senate_update",
             status="started",
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         session.add(log)
         session.commit()
@@ -95,7 +95,7 @@ class SenatePipeline:
             )
             stats["screener_mode"] = mode
             stats["since_days"] = effective_days
-            since = datetime.utcnow().date() - _td(days=effective_days)
+            since = datetime.now(timezone.utc).date() - _td(days=effective_days)
 
             trades: list[dict] = []
             probe = probe_efd_access()
@@ -203,7 +203,7 @@ class SenatePipeline:
                         stats["efd_error"] = str(e2)[:300]
             else:
                 try:
-                    trades = fetch_senate_via_congressinvests_sync(max_pages=max_pages)
+                    trades = fetch_senate_via_congressinvests_sync(max_pages=max_pages, since=since)
                 except Exception as e:
                     logger.warning("CongressInvests fetch failed: %s", e)
                     trades = []
@@ -236,11 +236,14 @@ class SenatePipeline:
 
             log.status = "completed"
             log.records_processed = stats["trades_added"]
-            log.completed_at = datetime.utcnow()
+            log.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
             log.details = str(stats)
             session.commit()
             try:
-                save_checkpoint(session, "senate_last_run")
+                if not stats.get("fallback_error") and not (
+                    stats.get("errors", 0) > 0 and stats.get("trades_fetched", 0) == 0
+                ):
+                    save_checkpoint(session, "senate_last_run")
             except Exception:
                 logger.debug("senate checkpoint save failed", exc_info=True)
             print("[OK] Senate done: trades_added=%s fetched=%s strategy=%s" % (
@@ -259,9 +262,10 @@ class SenatePipeline:
         except Exception as e:
             err = str(e).encode("ascii", "replace").decode("ascii")
             try:
+                session.rollback()
                 log.status = "failed"
                 log.error_message = err[:500]
-                log.completed_at = datetime.utcnow()
+                log.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 log.details = str(stats)
                 session.commit()
             except Exception:

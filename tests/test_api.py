@@ -111,6 +111,10 @@ def test_dashboard(client):
     tickers = {t["ticker"]: t for t in body["top_tickers"]}
     assert tickers["NVDA"]["name"] == "NVIDIA Corporation"
     assert len(body["recent_trades"]) == 4
+    assert len(body["featured_alerts"]) == 4
+    assert body["featured_alerts"][0]["tag"] == "high_alert"
+    assert body["featured_alerts"][0]["ticker"] == "MSFT"
+    assert body["featured_alerts"][0]["representative"] == "Nancy Pelosi"
 
 
 def test_trades_list_and_filters(client):

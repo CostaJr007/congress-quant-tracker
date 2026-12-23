@@ -7,8 +7,9 @@ from dotenv import load_dotenv
 _THIS_FILE = Path(__file__).resolve() if "__file__" in globals() else Path.cwd()
 BASE_DIR = _THIS_FILE.parent.parent.parent if "__file__" in globals() else Path.cwd()
 
-# override=True so .env wins over empty/stale shell env vars
-load_dotenv(BASE_DIR / ".env", override=True)
+# override=False so non-empty OS environment variables (e.g. SUBQ_API_KEY,
+# GROQ_API_KEY, OPENAI_API_KEY) are never wiped by empty placeholders in .env.
+load_dotenv(BASE_DIR / ".env", override=False)
 
 
 class Settings:
@@ -30,6 +31,13 @@ class Settings:
 
     # Local OpenAI-compatible Llama server
     LOCAL_LLM_URL: str = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:8080/v1")
+
+    # SubQ (multimodal vision/document API — OpenAI-compatible)
+    SUBQ_API_KEY: str = os.getenv("SUBQ_API_KEY", "")
+    SUBQ_BASE_URL: str = os.getenv("SUBQ_BASE_URL", "https://api.subq.ai/v1")
+    SUBQ_MODEL: str = os.getenv("SUBQ_MODEL", "subq-savant-1.4")
+    SUBQ_REASONING_EFFORT: str = os.getenv("SUBQ_REASONING_EFFORT", "low")
+    SUBQ_VISION_ENABLED: bool = os.getenv("SUBQ_VISION_ENABLED", "1") == "1"
 
     # Tavily (search / ticker resolve / news filters)
     TAVILY_API_KEY: str = os.getenv("TAVILY_API_KEY", "")

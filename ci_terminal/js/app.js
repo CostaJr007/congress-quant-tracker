@@ -618,9 +618,9 @@ window.GMT = window.GMT || {};
           app.buildTape();
           const tp = U.$("#tape-pause");
           if (tp && G.state.prefs.tapePaused) { tp.textContent = "▶"; tp.setAttribute("aria-pressed", "true"); }
-          if (localStorage.getItem("gmt.layout_spacious_v5") !== "true") {
+          if (localStorage.getItem("gmt.layout_unified_v6") !== "true") {
             G.layout.applyPreset("CONGRESS");
-            localStorage.setItem("gmt.layout_spacious_v5", "true");
+            localStorage.setItem("gmt.layout_unified_v6", "true");
           } else {
             G.layout.load();
           }

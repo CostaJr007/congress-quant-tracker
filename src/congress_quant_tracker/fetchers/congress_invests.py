@@ -1,6 +1,7 @@
 """CongressInvests API integration — free, fast, MIT licensed."""
 
 import hashlib
+import asyncio
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -332,7 +333,7 @@ def classify_asset(asset_name: str, ticker: str = "") -> str:
     ):
         return "crypto"
 
-    if any(kw in name_lower for kw in ("etf", "fund", "trust", "index")):
+    if re.search(r"\b(etf|fund|trust|index)\b", name_lower):
         return "etf"
     # "be/r" / "arvbe" = OCR of "REV BE/R" (revenue bond) on scanned PTRs.
     # ("arv" alone would hit Marvell, so the match is deliberately longer.)
@@ -407,8 +408,6 @@ def parse_option_details(asset_name: str, asset_type: str) -> Optional[dict]:
 
 async def fetch_trades(chamber: str = "house", limit: int = 200, offset: int = 0) -> list[dict]:
     """Fetch trades from CongressInvests API (with 429 backoff)."""
-    import asyncio
-
     params = {"limit": limit, "offset": offset}
     if chamber:
         params["chamber"] = chamber
@@ -420,6 +419,9 @@ async def fetch_trades(chamber: str = "house", limit: int = 200, offset: int = 0
             async with httpx.AsyncClient(timeout=45) as client:
                 resp = await client.get(url)
                 if resp.status_code == 429:
+                    last_err = httpx.HTTPStatusError(
+                        "429 Too Many Requests", request=resp.request, response=resp
+                    )
                     wait = 3 * (attempt + 1)
                     logger.warning("CongressInvests 429, sleep %ss", wait)
                     await asyncio.sleep(wait)

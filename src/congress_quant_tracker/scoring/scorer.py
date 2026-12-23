@@ -124,7 +124,8 @@ class TradeScorer:
         return results
 
     def score_contrarian(self, ticker: str, trade_date, transaction_type: str) -> Tuple[int, str]:
-        if settings.NO_YF or not ticker or "buy" not in transaction_type.lower():
+        tkr = (ticker or "").upper().strip()
+        if settings.NO_YF or not tkr or (tkr.startswith("XX") and len(tkr) == 6) or "buy" not in transaction_type.lower():
             return 0, ""
         tx_date = _parse_date(trade_date)
         if not tx_date: return 0, ""
@@ -180,7 +181,8 @@ class TradeScorer:
         return 0, ""
 
     def score_earnings_proximity(self, ticker: str, trade_date) -> Tuple[int, str]:
-        if settings.NO_YF or yf is None or not ticker:
+        tkr = (ticker or "").upper().strip()
+        if settings.NO_YF or yf is None or not tkr or (tkr.startswith("XX") and len(tkr) == 6):
             return 0, ""
         tx_date = _parse_date(trade_date)
         if not tx_date: return 0, ""

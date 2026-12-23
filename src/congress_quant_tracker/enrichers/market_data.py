@@ -200,11 +200,20 @@ def _fetch_history(ticker: str, start: date, end: date) -> list[dict]:
         return []
 
 
+def _is_synthetic(ticker: str | None) -> bool:
+    t = (ticker or "").upper().strip()
+    return t.startswith("XX") and len(t) == 6
+
+
 def prefetch_tickers(tickers: list[str]) -> None:
     """Batch download and disk-cache daily price bars for multiple tickers."""
     if not _enabled() or not tickers:
         return
-    uncached = [t.upper().strip() for t in set(tickers) if t and not _load_disk(t.upper().strip())]
+    uncached = [
+        t.upper().strip()
+        for t in set(tickers)
+        if t and not _is_synthetic(t) and not _load_disk(t.upper().strip())
+    ]
     if not uncached:
         return
 
@@ -256,7 +265,7 @@ def get_history(
 ) -> list[dict]:
     """Cached daily history for ticker between start/end (inclusive)."""
     ticker = (ticker or "").upper().strip()
-    if not ticker or ticker in ("--", "N/A"):
+    if not ticker or ticker in ("--", "N/A") or (ticker.startswith("XX") and len(ticker) == 6):
         return []
 
     end = end or date.today()
@@ -309,7 +318,7 @@ def get_price_on_or_after(ticker: str, on: date) -> Optional[dict]:
 
 def get_latest_price(ticker: str) -> Optional[dict]:
     ticker = (ticker or "").upper().strip()
-    if not ticker:
+    if not ticker or _is_synthetic(ticker):
         return None
     now = time.time()
     cached = _mem_quote.get(ticker)
@@ -385,6 +394,9 @@ def trade_performance(
     }
     if not _enabled():
         empty["error"] = "market_data_disabled"
+        return empty
+    if _is_synthetic(ticker):
+        empty["error"] = "unlisted_symbol"
         return empty
 
     try:

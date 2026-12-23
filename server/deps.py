@@ -118,6 +118,11 @@ def _trade_dict_from_orm(trade: Trade, pol: Politician | None = None) -> dict:
         "tag": trade.tag or "routine",
         "reason": trade.reason,
         "pdf_url": trade.pdf_url,
+        "sale_scope": (
+            "partial"
+            if trade.notes and ";sale_partial" in trade.notes
+            else ("full" if trade.notes and ";sale_full" in trade.notes else None)
+        ),
         "owner": trade.owner,
         "sector": trade.sector,
         "representative": pol.name if pol else None,

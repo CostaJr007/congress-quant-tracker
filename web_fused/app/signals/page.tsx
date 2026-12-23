@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense } from "react";
+import { DisclosureSpotlight } from "@/components/DisclosureSpotlight";
 import { EmptyState, ErrorState, LoadingState, Pagination } from "@/components/States";
 import { TradeTable } from "@/components/TradeTable";
 import { qs } from "@/lib/format";
@@ -55,6 +56,12 @@ function SignalsView() {
       )}
       {!loading && !error && data && data.signals.length > 0 && (
         <>
+          {offset === 0 && (
+            <DisclosureSpotlight
+              alerts={data.signals.slice(0, 4)}
+              title="Top Flagged Disclosure"
+            />
+          )}
           <div className="card" style={{ padding: 0 }}>
             <TradeTable trades={data.signals} />
           </div>

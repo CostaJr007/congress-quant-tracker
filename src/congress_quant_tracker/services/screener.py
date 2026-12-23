@@ -12,7 +12,7 @@ looks further back than DATA_WINDOW_DAYS (2 years). Storage is idempotent
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from congress_quant_tracker.config import settings
 from congress_quant_tracker.database.models import (
@@ -72,7 +72,7 @@ def save_checkpoint(
     filing_key: str | None = None,
     last_filing: date | None = None,
 ) -> None:
-    set_pipeline_state(session, run_key, datetime.utcnow().isoformat())
+    set_pipeline_state(session, run_key, datetime.now(timezone.utc).replace(tzinfo=None).isoformat())
     if filing_key and last_filing:
         set_pipeline_state(session, filing_key, last_filing.isoformat())
     session.commit()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 # Yahoo-style GICS-ish labels. Keep values stable — scorer committee map
@@ -205,7 +205,7 @@ def apply_sectors_to_session(session) -> dict[str, int]:
             stats["companies_updated"] += 1
 
     for tkr in tickers_seen:
-        if tkr in companies:
+        if tkr in companies or (tkr.startswith("XX") and len(tkr) == 6):
             continue
         sector = TICKER_SECTOR.get(tkr)
         session.add(
@@ -213,7 +213,7 @@ def apply_sectors_to_session(session) -> dict[str, int]:
                 ticker=tkr,
                 name=tkr,
                 sector=sector,
-                last_updated=datetime.utcnow(),
+                last_updated=datetime.now(timezone.utc).replace(tzinfo=None),
             )
         )
         stats["companies_created"] += 1

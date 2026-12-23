@@ -182,6 +182,68 @@ def api_dashboard(
             .all()
         )
         recent_trades = [_trade_dict_from_orm(t) for t in recent]
+        severity_rank = case(
+            (Trade.tag == "high_alert", 3),
+            (Trade.tag == "suspicious", 2),
+            (Trade.tag == "noteworthy", 1),
+            else_=0,
+        )
+        flagged_rows = (
+            session.query(Trade)
+            .join(Politician, Politician.id == Trade.politician_id)
+            .filter(
+                Trade.tag.in_(("high_alert", "suspicious", "noteworthy")),
+                or_(Trade.trade_date.is_(None), Trade.trade_date <= date.today()),
+            )
+            .order_by(
+                desc(severity_rank),
+                desc(Trade.filing_date),
+                desc(Trade.score),
+                desc(Trade.trade_date),
+                desc(Trade.id),
+            )
+            .limit(6)
+            .all()
+        )
+        featured_alerts = [_trade_dict_from_orm(t) for t in flagged_rows]
+        if len(featured_alerts) < 6:
+            seen_ids = {item["id"] for item in featured_alerts}
+            for item in recent_trades:
+                if item["id"] in seen_ids:
+                    continue
+                featured_alerts.append(item)
+                seen_ids.add(item["id"])
+                if len(featured_alerts) >= 6:
+                    break
+        # Annotate objective position hints (never claims a sale is a short)
+        for item in featured_alerts:
+            tx_l = str(item.get("transaction_type") or "").lower()
+            scope = item.get("sale_scope")
+            if tx_l == "exchange":
+                item["position_hint"] = "exchange"
+            elif tx_l in ("sale", "sell"):
+                item["position_hint"] = (
+                    "partial_exit" if scope == "partial" else ("full_exit" if scope == "full" else "exit")
+                )
+            else:
+                has_prev = False
+                if item.get("representative") and item.get("ticker") and item.get("transaction_date"):
+                    try:
+                        prev_date = date.fromisoformat(str(item["transaction_date"])[:10])
+                        has_prev = (
+                            session.query(Trade.id)
+                            .join(Politician, Politician.id == Trade.politician_id)
+                            .filter(
+                                Politician.name == item["representative"],
+                                Trade.ticker == item["ticker"],
+                                Trade.trade_date < prev_date,
+                            )
+                            .first()
+                            is not None
+                        )
+                    except Exception:
+                        has_prev = False
+                item["position_hint"] = "add" if has_prev else "new_2y"
         if enrich:
             try:
                 from congress_quant_tracker.enrichers.market_data import enrich_trades_batch
@@ -257,6 +319,7 @@ def api_dashboard(
                 }
                 for r in top_tickers
             ],
+            "featured_alerts": featured_alerts,
             "recent_trades": recent_trades,
         }
     finally:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -83,7 +83,7 @@ class OfficialHousePipeline:
         log = UpdateLog(
             update_type="house_official",
             status="started",
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         session.add(log)
         session.commit()
@@ -245,18 +245,19 @@ class OfficialHousePipeline:
 
             log.status = "completed"
             log.records_processed = stats["trades_added"]
-            log.completed_at = datetime.utcnow()
+            log.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
             log.details = str(stats)
             session.commit()
             try:
                 # Advance only over filings that were actually stored; a failed
-                # filing holds the watermark back so the next run retries it.
+                # run or failed filing holds the watermark back so the next run retries it.
                 watermark = max(done_dates, default=None)
                 if failed_dates and watermark is not None:
                     watermark = min(watermark, min(failed_dates) - timedelta(days=1))
-                save_checkpoint(
-                    session, "house_last_run", "house_last_filing", watermark
-                )
+                if watermark is not None or (not failed_dates and stats["filings_selected"] == 0):
+                    save_checkpoint(
+                        session, "house_last_run", "house_last_filing", watermark
+                    )
             except Exception:
                 logger.debug("house checkpoint save failed", exc_info=True)
             print("[OK] House official done: %s" % {k: stats[k] for k in stats if k != "parse_methods"})
@@ -271,9 +272,10 @@ class OfficialHousePipeline:
         except Exception as e:
             err = str(e).encode("ascii", "replace").decode("ascii")
             try:
+                session.rollback()
                 log.status = "failed"
                 log.error_message = err[:500]
-                log.completed_at = datetime.utcnow()
+                log.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 log.details = str(stats)
                 session.commit()
             except Exception:
@@ -322,13 +324,14 @@ class OfficialHousePipeline:
         pol_info = pol_info or {}
         if not pol and bio_id:
             pol = session.query(Politician).filter(Politician.bioguide_id == bio_id).first()
-        # Same state+district = same person even if the name varies
+        # Same state+district only matches when surname agrees (avoid cross-linking
+        # challengers/predecessors/spouses onto a sitting member's bioguide_id).
         lookup_state = pol_info.get("state") or filing.get("state") or state or ""
         lookup_district = pol_info.get("district") or filing.get("district") or (
             str(district) if district is not None else None
         )
         if not pol and lookup_state and lookup_district:
-            pol = (
+            candidate = (
                 session.query(Politician)
                 .filter(
                     Politician.chamber == "house",
@@ -337,6 +340,11 @@ class OfficialHousePipeline:
                 )
                 .first()
             )
+            if candidate and candidate.name and name:
+                c_last = candidate.name.lower().split()[-1].strip(".,")
+                n_last = name.lower().split()[-1].strip(".,")
+                if c_last and c_last == n_last:
+                    pol = candidate
         if pol:
             if party in ("D", "R") and pol.party == "I":
                 pol.party = party
@@ -381,7 +389,12 @@ class OfficialHousePipeline:
         from congress_quant_tracker.services.ingest import normalize_record, store_trade
 
         raw = {**trade}
-        raw.setdefault("politician_name", politician_name)
+        # Prefer canonical Clerk index name over OCR-mangled header text
+        raw["politician_name"] = (
+            (filing.get("name") or "").strip()
+            or (pol_info.get("name") or "").strip()
+            or politician_name
+        )
         # Index-level filing date fills rows the parser could not read
         if not raw.get("filing_date"):
             raw["filing_date"] = filing.get("filing_date")

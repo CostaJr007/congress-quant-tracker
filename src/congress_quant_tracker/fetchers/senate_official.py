@@ -49,7 +49,15 @@ def _parse_us_date(s: str) -> Optional[date]:
     return None
 
 
+def _redact_proxy(url: str | None) -> str | None:
+    """Strip credentials (user:pass@) from proxy URLs before logging/returning."""
+    if not url:
+        return None
+    return re.sub(r"(://)([^/@\s]+)@", r"\1***@", str(url))
+
+
 def _probe_once(timeout: float, proxy: str | None) -> dict[str, Any]:
+    safe_proxy = _redact_proxy(proxy)
     try:
         kwargs: dict[str, Any] = {
             "timeout": timeout,
@@ -70,16 +78,20 @@ def _probe_once(timeout: float, proxy: str | None) -> dict[str, Any]:
             "status_code": r.status_code,
             "blocked_by_akamai": blocked,
             "url": str(r.url),
-            "proxy": proxy,
+            "proxy": safe_proxy,
             "bytes": len(r.content),
         }
     except Exception as e:
+        err = str(e)
+        if proxy:
+            err = err.replace(proxy, safe_proxy or "***")
+        err = re.sub(r"(://)([^/@\s]+)@", r"\1***@", err)
         return {
             "reachable": False,
             "status_code": None,
             "blocked_by_akamai": False,
-            "error": str(e),
-            "proxy": proxy,
+            "error": err,
+            "proxy": safe_proxy,
         }
 
 
@@ -489,7 +501,8 @@ def parse_senate_ptr_html(html: str, meta: Optional[dict] = None) -> list[dict]:
             # try extract from asset
             tm = re.search(r"\(([A-Z]{1,5})\)", m.group("asset") or "")
             ticker = tm.group(1) if tm else ""
-        if not ticker:
+        asset_text = (m.group("asset") or "").strip()
+        if not ticker and not asset_text:
             continue
         amin, amax = 0, 0
         nums = re.findall(r"[\d,]+", m.group("amt") or "")

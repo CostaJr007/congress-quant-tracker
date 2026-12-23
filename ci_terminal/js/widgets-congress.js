@@ -1007,7 +1007,7 @@ window.GMT = window.GMT || {};
       body.appendChild(scroller);
       body.appendChild(el("div", {
         class: "faint", style: "font-size:8px;padding:2px 8px",
-        text: "> ESTIMATED · click row → chart+holders · ADJ% = outcome for that side · not actual account PnL"
+        text: "> ESTIMATED · SELL ADJ% = avoided exit move (long close, not short) · click row → chart+holders · not actual PnL"
       }));
     }
   };

@@ -7,13 +7,14 @@ window.GMT = window.GMT || {};
   const U = G.util, el = U.el;
   const COLS = 12, ROWH = 26, GAP = 6;
 
-  /* CONGRESS is default merge desk: disclosures (timeline) + politician book + chart + holders */
+  /* CONGRESS is default unified desk: wire + dossier + chart + holders + returns + sectors */
   const CONGRESS = [
-    { id: "cwire", x: 0, y: 0, w: 6, h: 18 },
-    { id: "polbook", x: 6, y: 0, w: 6, h: 18 },
-    { id: "focuschart", x: 0, y: 18, w: 6, h: 14 },
-    { id: "holders", x: 6, y: 18, w: 6, h: 14 },
-    { id: "sectordesk", x: 0, y: 32, w: 12, h: 12 }
+    { id: "cwire", x: 0, y: 0, w: 6, h: 17 },
+    { id: "polbook", x: 6, y: 0, w: 6, h: 17 },
+    { id: "focuschart", x: 0, y: 17, w: 6, h: 14 },
+    { id: "holders", x: 6, y: 17, w: 6, h: 14 },
+    { id: "returns", x: 0, y: 31, w: 6, h: 13 },
+    { id: "sectordesk", x: 6, y: 31, w: 6, h: 13 }
   ];
   const DEFAULTS = CONGRESS;
   const PRESETS = {
@@ -63,7 +64,7 @@ window.GMT = window.GMT || {};
     stacked: window.matchMedia("(max-width:1023px)").matches,
 
     load() {
-      const saved = U.store.get("layout.v3", null);
+      const saved = U.store.get("layout.v4", null);
       const valid = saved && Array.isArray(saved.items) && saved.items.every(i => G.widgets.WIDGETS[i.id]);
       this.layout = valid ? saved.items : JSON.parse(JSON.stringify(DEFAULTS));
       // ensure every known widget has an entry (for restore/add)
@@ -82,7 +83,7 @@ window.GMT = window.GMT || {};
       });
     },
     save() {
-      U.store.set("layout.v3", { items: this.layout.map(i => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h, pinned: !!i.pinned, visible: i.visible !== false, min: !!i.min })) });
+      U.store.set("layout.v4", { items: this.layout.map(i => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h, pinned: !!i.pinned, visible: i.visible !== false, min: !!i.min })) });
     },
 
     entry(id) { return this.layout.find(i => i.id === id); },

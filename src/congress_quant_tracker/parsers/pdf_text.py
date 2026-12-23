@@ -120,7 +120,19 @@ _AMBIGUOUS_DIGITS = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0",
                                   "I": "1", "l": "1", "|": "1",
                                   "S": "5", "s": "5", "B": "8", "Z": "2"})
 _DATEISH = re.compile(r"^[\dOoIlSsBbZQ|./-]{3,12}$")
-_MONEYISH = re.compile(r"^\$[\dOoIlSsBbZQ,. ]{2,15}$")
+_MONEYISH = re.compile(r"^\$[\dOoIlSsBbZQ,.\- ]{2,28}$")
+_CTRL_JUNK = re.compile(r"[\x00\ufffe\uffff]+")
+
+
+def _clean_extracted_text(text: str) -> str:
+    """Strip null/noncharacter padding emitted by some Clerk born-digital PDFs."""
+    if not text:
+        return ""
+    if "\x00" not in text and "\ufffe" not in text and "\uffff" not in text:
+        return text
+    cleaned = _CTRL_JUNK.sub("", text)
+    # Collapse spurious space left before colons (e.g. "D\x00\x00: Call" -> "D: Call")
+    return re.sub(r"\b([DFSL])\s+:", r"\1:", cleaned)
 
 
 def repair_ocr_token(token: str) -> str:
@@ -131,14 +143,22 @@ def repair_ocr_token(token: str) -> str:
     """
     if not token:
         return token
-    if "/" in token and _DATEISH.match(token):
-        fixed = token.translate(_AMBIGUOUS_DIGITS)
+    lead = token[: len(token) - len(token.lstrip("(["))]
+    core = token[len(lead) :]
+    trail = core[len(core.rstrip(".,;:)]Xx×")) :]
+    body = core[: len(core) - len(trail)] if trail else core
+    if "/" in body and _DATEISH.match(body):
+        fixed = body.translate(_AMBIGUOUS_DIGITS)
         # "O8/O7/2b" -> still junk if no slash structure survives
-        return fixed if re.match(r"^\d{1,2}/\d{1,2}/\d{2,4}$", fixed) else token
-    if token.startswith("$") and _MONEYISH.match(token):
-        fixed = token.translate(_AMBIGUOUS_DIGITS)
-        fixed = re.sub(r"[^0-9,.$ ]", "", fixed)
-        return fixed if re.search(r"\d", fixed) else token
+        if re.match(r"^\d{1,2}/\d{1,2}/\d{2,4}$", fixed):
+            return f"{lead}{fixed}{trail}"
+        return token
+    if body.startswith("$") and _MONEYISH.match(body):
+        fixed = body.translate(_AMBIGUOUS_DIGITS)
+        fixed = re.sub(r"[^0-9,.$ \-]", "", fixed)
+        if re.search(r"\d", fixed):
+            return f"{lead}{fixed}{trail}"
+        return token
     return token
 
 
@@ -223,24 +243,34 @@ def _best_text_layer(path: Path, max_pages: int, page_count: int) -> list[str]:
             logger.debug("%s crashed on %s: %s", backend.__name__, path.name, exc)
             continue
         for i, text in enumerate(pages[:page_count]):
-            if len(text or "") > len(best[i]):
-                best[i] = text or ""
+            cleaned = _clean_extracted_text(text or "")
+            if len(cleaned) > len(best[i]):
+                best[i] = cleaned
         if all(len(t) >= MIN_TEXT_CHARS for t in best):
             break
     return best
 
 
 def _pdf_page_count(path: Path) -> int:
-    for counter in (
-        lambda: __import__("pdfplumber").open(path).__len__(),
-        lambda: len(__import__("pypdf").PdfReader(str(path)).pages),
-        lambda: len(__import__("pypdfium2").PdfDocument(str(path))),
-    ):
-        try:
-            return int(counter())
-        except Exception:
-            continue
-    return 0
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(path) as pdf:
+            return len(pdf.pages)
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader
+
+        return len(PdfReader(str(path)).pages)
+    except Exception:
+        pass
+    try:
+        import pypdfium2 as pdfium
+
+        return len(pdfium.PdfDocument(str(path)))
+    except Exception:
+        return 0
 
 
 # --------------------------------------------------------------------------
@@ -274,13 +304,21 @@ def _render_page_image(path: Path, index: int, scale: float):
     return None
 
 
+_RAPIDOCR_CACHE: list[object | None] = []
+
+
 def _rapidocr():
+    """Return a cached RapidOCR engine instance (avoids reloading ONNX per page)."""
+    if _RAPIDOCR_CACHE:
+        return _RAPIDOCR_CACHE[0]
     try:
         from rapidocr_onnxruntime import RapidOCR
 
-        return RapidOCR()
+        instance = RapidOCR()
     except Exception:
-        return None
+        instance = None
+    _RAPIDOCR_CACHE.append(instance)
+    return instance
 
 
 _TESSERACT_WARNED = False

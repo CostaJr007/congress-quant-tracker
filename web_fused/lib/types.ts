@@ -109,6 +109,7 @@ export interface Dashboard {
   deltas: { trades: number | null; volume: number | null };
   top_politicians: TopPolitician[];
   top_tickers: TopTicker[];
+  featured_alerts?: Trade[];
   recent_trades: Trade[];
   total_options?: number;
 }

@@ -50,15 +50,25 @@ AMOUNT_BANDS: tuple[tuple[str, int, int | None], ...] = (
 )
 AMOUNT_COLUMN_LETTERS = tuple(letter for letter, _lo, _hi in AMOUNT_BANDS)
 
-# Cells between the amount block and the transaction-type block, on the printed
-# form: [Purchase][Sale][Exch][Cap. Gains][Partial][Date][Notified][A]...
+# Supported House PTR column layouts relative to column A (index a_index).
+# Each entry: (name, date_offset, notified_offset, {cell_key: offset})
+#   * attached_wide: [Purchase][Sale][Exchange][CapGains][Partial][Date][Notified][A..K]
+#   * form_4col:     [Purchase][Sale][Partial Sale][Exchange][Date][Notified][A..K]
+#   * form_3col:     [Purchase][Sale][Exchange][Date][Notified][A..J]
+TYPE_LAYOUTS: tuple[tuple[str, int, int, dict[str, int]], ...] = (
+    ("attached_wide", 2, 1, {"buy": 7, "sell": 6, "exchange": 5}),
+    ("form_4col", 2, 1, {"buy": 6, "sell": 5, "partial": 4, "exchange": 3}),
+    ("form_3col", 2, 1, {"buy": 5, "sell": 4, "exchange": 3}),
+)
 TYPE_CELL_OFFSETS = {"buy": 7, "sell": 6, "exchange": 5}
 DATE_CELL_OFFSET = 2
 NOTIFIED_CELL_OFFSET = 1
 
-# Header labels that name the type columns (used as corroboration only).
+# Header labels that name the type columns (used to disambiguate 3- vs 4-col vs wide).
 LABEL_PURCHASE = re.compile(r"purch|purc|\bpnd\b|parck|porch", re.I)
 LABEL_SALE = re.compile(r"\bsale\b|\bsaie\b|\b5ale\b|\bsal\b", re.I)
+LABEL_PARTIAL = re.compile(r"part|prtal", re.I)
+LABEL_CAP_GAINS = re.compile(r"cap|gain|200", re.I)
 LABEL_EXCHANGE = re.compile(r"exch|exck|exoh|axch", re.I)
 LETTER_LABEL = re.compile(r"^[A-J]$")
 RANGE_LABEL = re.compile(r"^\$?\s*\d[\d,]{2,}$")
@@ -306,7 +316,7 @@ def detect_geometry(
     )
 
     # --- data rows (below the header block) ---------------------------------
-    letter_band_bottom = max(letter_y) + 20
+    letter_band_bottom = max(letter_y) + 20 * (scale / 3.0)
     header_line = max((line for line in hlines if line <= letter_band_bottom), default=None)
     if header_line is None:
         return None
@@ -355,18 +365,67 @@ def _type_cells(
     if date_index < 0 or a_index - TYPE_CELL_OFFSETS["buy"] < 0:
         return {}
 
-    rows_with_dates = [
+    rows_with_text = [
         (y0, y1)
         for y0, y1 in geometry.data_rows
+        if any(y0 <= box.y_center < y1 for box in boxes)
+    ]
+    rows_with_dates = [
+        (y0, y1)
+        for y0, y1 in rows_with_text
         if _cell_has_date(geometry, boxes, y0, y1, date_index)
         or _cell_has_date(geometry, boxes, y0, y1, notified_index)
     ]
-    if len(rows_with_dates) < max(1, len(geometry.data_rows) // 2):
+    if rows_with_text and len(rows_with_dates) < max(1, len(rows_with_text) // 2):
+        return {}
+
+    # Detect which of the 3 known House PTR layouts this page uses.
+    header_boxes = [b for b in boxes if b.y_center <= geometry.header_bottom]
+
+    def _cell_matches(idx: int, pat: re.Pattern) -> bool:
+        if idx < 0 or idx >= len(geometry.cells):
+            return False
+        x0, x1 = geometry.cells[idx]
+        return any(x0 <= b.x_center < x1 and pat.search(b.text) for b in header_boxes)
+
+    # 1) Attached wide table: has Cap Gains / Partial immediately left of Date
+    if (
+        a_index >= 7
+        and (
+            _cell_matches(a_index - 4, LABEL_CAP_GAINS)
+            or _cell_matches(a_index - 7, LABEL_PURCHASE)
+            and _cell_matches(a_index - 5, LABEL_EXCHANGE)
+        )
+    ):
+        offsets = TYPE_LAYOUTS[0][3]
+    # 2) Standard 4-col form: Purchase | Sale | Partial Sale | Exchange | Date | Notified | A..K
+    elif (
+        a_index >= 6
+        and (
+            _cell_matches(a_index - 4, LABEL_PARTIAL)
+            or (_cell_matches(a_index - 6, LABEL_PURCHASE) and _cell_matches(a_index - 3, LABEL_EXCHANGE))
+        )
+    ):
+        offsets = TYPE_LAYOUTS[1][3]
+    # 3) Legacy 3-col form: Purchase | Sale | Exchange | Date | Notified | A..J
+    elif (
+        a_index >= 5
+        and _cell_matches(a_index - 5, LABEL_PURCHASE)
+        and _cell_matches(a_index - 3, LABEL_EXCHANGE)
+    ):
+        offsets = TYPE_LAYOUTS[2][3]
+    # Structural tie-break: 11 amount cells (A..K) means 2015+ form (usually 4-col unless wide)
+    elif len(geometry.cells) >= a_index + 11 and a_index >= 6:
+        # Attached wide sheets place "SP/DC/JT" + Asset = 2 cols before Purchase (a_index == 9)
+        offsets = TYPE_LAYOUTS[0][3] if a_index >= 9 else TYPE_LAYOUTS[1][3]
+    elif a_index >= 5:
+        offsets = TYPE_LAYOUTS[2][3]
+    else:
         return {}
 
     return {
         kind: geometry.cells[a_index - offset]
-        for kind, offset in TYPE_CELL_OFFSETS.items()
+        for kind, offset in offsets.items()
         if a_index - offset >= 0
     }
 
@@ -390,16 +449,31 @@ def _best_mark(
     x_marked: list[float],
     margin: float = MIN_MARK_MARGIN,
 ) -> str | None:
-    """The single clearly-marked cell of a group, or None when it is ambiguous."""
+    """The single clearly-marked cell of a group, or None when it is ambiguous.
+
+    Many House PTR forms print an inner square border inside every real row's
+    checkbox cells, so empty cells share a large common dark-pixel baseline.
+    Subtracting the row's median cell darkness isolates the actual X / checkmark
+    mark while leaving borderless rows (like the printed example row) unaffected.
+    """
     threshold = BASE_MARK_PIXELS * (scale / 3.0) ** 2
-    scores: list[tuple[str, float]] = []
+    raw_scores: list[tuple[str, float]] = []
     for name, cell in cells.items():
-        pixels = _dark_pixels(gray, cell, y0, y1)
+        # Slightly tighter interior margin on wide cells to stay clear of printed boxes
+        w = max(0.0, cell[1] - cell[0])
+        pad = max(MARK_EDGE_MARGIN, int(w * 0.14))
+        inner = (cell[0] + max(0, pad - MARK_EDGE_MARGIN), cell[1] - max(0, pad - MARK_EDGE_MARGIN))
+        if inner[1] - inner[0] < 16:
+            inner = cell
+        pixels = _dark_pixels(gray, inner, y0, y1)
         if any(cell[0] <= x <= cell[1] for x in x_marked):
-            pixels = max(pixels, threshold * 1.5)
-        scores.append((name, float(pixels)))
-    if not scores:
+            pixels = max(pixels, int(threshold * 2.5))
+        raw_scores.append((name, float(pixels)))
+    if not raw_scores:
         return None
+    # Subtract shared printed-box baseline (safe because only 1 cell is checked)
+    baseline = float(np.median([s for _, s in raw_scores])) if len(raw_scores) >= 3 else 0.0
+    scores = [(name, max(0.0, val - baseline)) for name, val in raw_scores]
     scores.sort(key=lambda kv: -kv[1])
     best_name, best_score = scores[0]
     second = scores[1][1] if len(scores) > 1 else 0.0
@@ -437,7 +511,11 @@ def read_rows(
                 scale=geometry.scale,
                 x_marked=x_marked,
             )
-            side = cell_name if cell_name in ("buy", "sell", "exchange") else None
+            side = (
+                "sell"
+                if cell_name == "partial"
+                else (cell_name if cell_name in ("buy", "sell", "exchange") else None)
+            )
 
         amount_letter = None
         value_min = value_max = 0

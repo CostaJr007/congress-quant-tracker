@@ -50,6 +50,14 @@ logger = logging.getLogger(__name__)
 # House PTR form itself carries ("Example Mega Corp Common Stock"). OCR of that
 # printed row reads cleanly, so it must be rejected by name.
 _SAMPLE_MARKERS = ("sample trade", "sample_trade", "__seed__", "example mega corp", "exmpl")
+# OCR-tolerant patterns for the printed House PTR instruction row
+# ("Example Mega Corp Common Stock", "Epf Meg Corp CmStock", "Ex mp Mga Corp", "ampi M g Corp").
+_OCR_SAMPLE_PATTERNS = (
+    re.compile(r"example\s*mega\s*corp", re.I),
+    re.compile(r"\b(?:ex|epf|ampi|xmp)\s*m\s*p?\s*l?\s*m\s*e?\s*g\s*a?\s*corp\b", re.I),
+    re.compile(r"\bexmp\s*m\s*g\s*a?\s*corp\b", re.I),
+    re.compile(r"\bmega\s*corp\s*common\s*stock\b", re.I),
+)
 
 _ASSET_TYPES = {"stock", "etf", "option_call", "option_put", "crypto", "bond", "other"}
 _OWNER_CODES = {"SP", "DC", "JT", "C"}
@@ -100,7 +108,13 @@ def looks_like_sample(raw: dict) -> bool:
             "report_type",
         )
     ).lower()
-    return any(marker in blob for marker in _SAMPLE_MARKERS)
+    if any(marker in blob for marker in _SAMPLE_MARKERS):
+        return True
+    compact = re.sub(r"\s+", " ", blob)
+    if any(pat.search(compact) for pat in _OCR_SAMPLE_PATTERNS):
+        return True
+    squashed = re.sub(r"[^a-z]", "", blob)
+    return "examplemegacorp" in squashed or "exmplmeg" in squashed
 
 
 def _to_int(v: Any) -> int:
@@ -183,6 +197,8 @@ def resolve_ticker_from_name(asset_name: str, session: Session | None = None) ->
     companies = session.query(Company.ticker, Company.name).all()
     matches: list[str] = []
     for ticker, company_name in companies:
+        if is_synthetic_ticker(ticker):
+            continue
         if not company_name or company_name.upper() == (ticker or "").upper():
             continue
         normalized = _NAME_NOISE.sub(" ", str(company_name).lower())
@@ -196,9 +212,11 @@ def resolve_ticker_from_name(asset_name: str, session: Session | None = None) ->
 
 
 def _ensure_company_name(session: Session, ticker: str, asset_name: str) -> None:
-    """Record the issuer name behind a ticker so name search works."""
+    """Record the issuer name behind a real market ticker so name search works."""
+    if not ticker or is_synthetic_ticker(ticker):
+        return
     name = clean_company_name(asset_name)
-    if not ticker or not name or name.upper() == ticker:
+    if not name or name.upper() == ticker:
         return
     company = session.query(Company).filter(Company.ticker == ticker).first()
     if company:
@@ -206,6 +224,21 @@ def _ensure_company_name(session: Session, ticker: str, asset_name: str) -> None
             company.name = name
         return
     session.add(Company(ticker=ticker, name=name))
+
+
+def _sale_scope(raw: dict) -> str | None:
+    """Detect whether a sale closes a full position or trims part of one."""
+    explicit = str(raw.get("sale_scope") or "").strip().lower()
+    if explicit in ("full", "partial"):
+        return explicit
+    raw_tx = str(
+        raw.get("transaction_type") or raw.get("trade_type") or raw.get("side") or ""
+    ).strip().lower()
+    if "partial" in raw_tx or "sale_partial" in raw_tx:
+        return "partial"
+    if "full" in raw_tx or "sale_full" in raw_tx:
+        return "full"
+    return None
 
 
 def normalize_record(
@@ -240,12 +273,18 @@ def normalize_record(
     asset_name = str(raw.get("asset_name") or raw.get("asset") or "").strip()[:255]
     ticker = sanitize_ticker(raw.get("ticker"))
     unlisted = False
+    if not ticker and ("CALL/" in asset_name.upper() or "PUT/" in asset_name.upper()):
+        from congress_quant_tracker.parsers.ptr_rows import extract_flex_option_ticker
+
+        ticker = extract_flex_option_ticker(asset_name)
     if not ticker:
         ticker = resolve_ticker_from_name(asset_name, session)
     if not ticker:
         if not asset_name:
             return None, "missing_or_bad_ticker"
         ticker = synthetic_ticker(asset_name)
+        unlisted = True
+    elif is_synthetic_ticker(ticker):
         unlisted = True
 
     tx_type = normalize_transaction_type(
@@ -289,6 +328,7 @@ def normalize_record(
 
     boost = _to_int(raw.get("news_score_boost"))
     source = str(raw.get("source") or "unknown").strip()[:40]
+    sale_scope = _sale_scope(raw) if tx_type == "sell" else None
 
     record = {
         "politician_name": name,
@@ -306,6 +346,7 @@ def normalize_record(
         "sector": str(raw.get("sector") or "").strip()[:100],
         "boost": boost,
         "source": source,
+        "sale_scope": sale_scope,
         "unlisted": unlisted,
         "company_name": clean_company_name(asset_name),
     }
@@ -338,14 +379,25 @@ def merge_into_existing(existing: Trade, rec: dict) -> bool:
         existing.asset_name = incoming_name
         changed = True
 
+    widened = False
     if rec["value_min"] and (existing.value_min is None or rec["value_min"] < existing.value_min):
         existing.value_min = rec["value_min"]
         changed = True
+        widened = True
     if rec["value_max"] and (existing.value_max is None or rec["value_max"] > existing.value_max):
         existing.value_max = rec["value_max"]
         changed = True
-    if changed and rec["value_range"] and not existing.value_range:
+        widened = True
+    if widened and existing.value_min and existing.value_max:
+        existing.value_range = f"${existing.value_min:,} - ${existing.value_max:,}"
+    elif changed and rec["value_range"] and not existing.value_range:
         existing.value_range = rec["value_range"]
+    scope = rec.get("sale_scope")
+    if scope in ("full", "partial") and existing.notes is not None:
+        tag = f";sale_{scope}"
+        if ";sale_full" not in existing.notes and ";sale_partial" not in existing.notes:
+            existing.notes = f"{existing.notes}{tag}"
+            changed = True
     return changed
 
 
@@ -353,6 +405,8 @@ def _provenance_notes(rec: dict) -> str:
     tag = rec["source"] or "unknown"
     if rec.get("unlisted"):
         tag = f"{tag};unlisted"
+    if rec.get("sale_scope") in ("full", "partial"):
+        tag = f"{tag};sale_{rec['sale_scope']}"
     if rec["boost"]:
         return f"{tag};tavily_boost={rec['boost']}"
     return tag
