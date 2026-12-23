@@ -611,8 +611,9 @@ window.GMT = window.GMT || {};
     /* ---------- boot ---------- */
     boot() {
       const ds = ["tape", "stocks", "aapl60", "metals", "sectors", "news"];
-      Promise.all(ds.map(d => G.data.Hub.get(d).then(r => { G.datasets[d] = r.data; G.prov[d] = r.prov; })))
-        .then(() => app.loadCongressAll().catch(e => console.warn("congress load", e)))
+      // Mount congress desk immediately (SQLite is <100ms); never block boot on slow Yahoo calls.
+      app.loadCongressAll()
+        .catch(e => console.warn("congress load", e))
         .then(() => {
           app.buildCmdBar();
           app.buildTape();
@@ -645,9 +646,27 @@ window.GMT = window.GMT || {};
           }, 150));
           const bs = U.$("#boot-status");
           const cm = G.prov.cwire ? G.prov.cwire.mode : "DEMO";
-          const mm = G.prov.tape ? G.prov.tape.mode : "DEMO";
-          bs.textContent = "READY · market " + mm + " · congress " + cm;
-          setTimeout(() => { bs.style.display = "none"; }, 5000);
+          bs.textContent = "READY · congress " + cm + " · loading market…";
+
+          // Hydrate market datasets asynchronously in the background
+          Promise.all(
+            ds.map(d =>
+              G.data.Hub.get(d)
+                .then(r => {
+                  G.datasets[d] = r.data;
+                  G.prov[d] = r.prov;
+                  if (d === "tape") app.buildTape();
+                  app.refreshModeChip();
+                })
+                .catch(e => console.warn("market load " + d, e))
+            )
+          ).then(() => {
+            app.renderAll();
+            const mm = G.prov.tape ? G.prov.tape.mode : "DEMO";
+            bs.textContent = "READY · market " + mm + " · congress " + cm;
+            setTimeout(() => { bs.style.display = "none"; }, 4000);
+          });
+
           if (location.search.indexOf("selftest") >= 0 && G.selftest) {
             setTimeout(() => G.selftest.run(), 1600);
           }

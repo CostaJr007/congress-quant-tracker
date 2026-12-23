@@ -119,7 +119,7 @@ CONVENTION = (
 
 # TTL caches
 _cache: dict[str, dict[str, Any]] = {}
-_CACHE_TTL = 30  # 30 sec for minimal quote delay
+_CACHE_TTL = 300  # 5 min cache for quote responsiveness
 _HIST_TTL = 300  # 5 min for history series
 
 
@@ -243,7 +243,7 @@ def _download_history(tickers: list[str], days: int = 100) -> dict[str, list[dic
             end=end.isoformat(),
             progress=False,
             auto_adjust=True,
-            threads=False,
+            threads=True,
             group_by="ticker",
         )
     except Exception as e:
@@ -292,9 +292,9 @@ def _download_history(tickers: list[str], days: int = 100) -> dict[str, list[dic
             logger.debug("fallback history %s: %s", t, e)
 
     # Second fallback chain: Yahoo direct HTTP -> Stooq (no key).
-    # Only for tickers still empty after yfinance legs.
+    # Only run HTTP fallback when the batch itself largely failed (never stall on 1-2 delisted tickers).
     still_empty = [t for t in tickers if not out.get(t)]
-    if still_empty:
+    if still_empty and len(still_empty) > max(2, len(tickers) // 4):
         try:
             from congress_quant_tracker.config import settings as _settings
 

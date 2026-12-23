@@ -164,6 +164,14 @@ def _fetch_yf_history(ticker: str, start: date, end: date) -> list[dict]:
 
 
 _last_source: dict[str, str] = {}
+_missing_ticker_until: dict[str, float] = {}
+MISSING_TTL_SEC = 3600.0
+
+
+def _yf_symbol(ticker: str) -> str:
+    """Yahoo Finance uses hyphens for share classes (BRK.B -> BRK-B)."""
+    t = (ticker or "").upper().strip()
+    return t.replace(".", "-")
 
 
 def _fetch_history(ticker: str, start: date, end: date) -> list[dict]:
@@ -176,9 +184,17 @@ def _fetch_history(ticker: str, start: date, end: date) -> list[dict]:
     Returns [{date, close, open, high, low, volume}, ...] or [].
     The effective provider is tracked via _last_source for trade_performance.
     """
-    bars = _fetch_yf_history(ticker, start, end)
+    t_key = (ticker or "").upper().strip()
+    if not t_key or t_key.startswith("-") or _is_synthetic(t_key):
+        return []
+    now = time.time()
+    if _missing_ticker_until.get(t_key, 0.0) > now:
+        return []
+
+    yf_tk = _yf_symbol(t_key)
+    bars = _fetch_yf_history(yf_tk, start, end)
     if bars:
-        _last_source[ticker.upper().strip()] = "yfinance"
+        _last_source[t_key] = "yfinance"
         return bars
     if not _enabled():
         return []
@@ -186,17 +202,21 @@ def _fetch_history(ticker: str, start: date, end: date) -> list[dict]:
         from congress_quant_tracker.config import settings as _settings
 
         if getattr(_settings, "MARKET_DATA_FALLBACK", True) is False:
+            _missing_ticker_until[t_key] = now + MISSING_TTL_SEC
             return []
         from congress_quant_tracker.enrichers.market_providers import (
             fetch_history_with_fallback,
         )
-        bars, source = fetch_history_with_fallback(ticker, start, end, yf_fetcher=None)
+        bars, source = fetch_history_with_fallback(yf_tk, start, end, yf_fetcher=None)
         if bars:
-            _last_source[ticker.upper().strip()] = source
-            logger.info("market fallback used %s -> %s (%d bars)", ticker, source, len(bars))
-        return bars
+            _last_source[t_key] = source
+            logger.info("market fallback used %s -> %s (%d bars)", t_key, source, len(bars))
+            return bars
+        _missing_ticker_until[t_key] = now + MISSING_TTL_SEC
+        return []
     except Exception as e:
-        logger.debug("market fallback failed %s: %s", ticker, e)
+        logger.debug("market fallback failed %s: %s", t_key, e)
+        _missing_ticker_until[t_key] = now + MISSING_TTL_SEC
         return []
 
 
@@ -212,7 +232,11 @@ def prefetch_tickers(tickers: list[str]) -> None:
     uncached = [
         t.upper().strip()
         for t in set(tickers)
-        if t and not _is_synthetic(t) and not _load_disk(t.upper().strip())
+        if t
+        and not t.upper().strip().startswith("-")
+        and not _is_synthetic(t)
+        and _missing_ticker_until.get(t.upper().strip(), 0.0) <= time.time()
+        and not _load_disk(t.upper().strip())
     ]
     if not uncached:
         return
