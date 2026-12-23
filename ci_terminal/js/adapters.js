@@ -428,9 +428,13 @@ window.GMT = window.GMT || {};
               if (!byTk[tk]) {
                 byTk[tk] = {
                   ticker: tk, trades: 0, buys: 0, sells: 0,
-                  last_trade_date: null, last_filing_date: null, last_side: null, last_position_hint: null
+                  last_trade_date: null, last_filing_date: null, last_side: null, last_position_hint: null,
+                  asset_class: r.asset_class || (String(tk).startsWith("XX") ? "bond" : "stock"),
+                  sector: r.sector || ""
                 };
               }
+              if (r.asset_class === "option") byTk[tk].asset_class = "option";
+              if (r.sector && !byTk[tk].sector) byTk[tk].sector = r.sector;
               byTk[tk].trades++;
               if (String(r.side || "").toUpperCase() === "BUY") byTk[tk].buys++; else byTk[tk].sells++;
               const td = r.trade_date || "";

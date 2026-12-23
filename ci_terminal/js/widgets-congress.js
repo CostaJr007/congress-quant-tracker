@@ -673,18 +673,88 @@ window.GMT = window.GMT || {};
         body.appendChild(el("div", { class: "pad dim", text: "> no politician selected" }));
         return;
       }
-      const assetMode = (G.state.prefs && G.state.prefs.wireAssets) || "listed";
-      const isUnlistedTk = tk => /^XX[A-Z0-9]{4,}$/i.test(String(tk || ""));
-      const shownTickers = (book.tickers || []).filter(t =>
-        assetMode === "listed" ? !isUnlistedTk(t.ticker) : (assetMode === "bonds" ? isUnlistedTk(t.ticker) : true)
-      );
-      const shownTrades = (book.recent_trades || []).filter(t =>
-        assetMode === "listed" ? !isUnlistedTk(t.ticker) : (assetMode === "bonds" ? isUnlistedTk(t.ticker) : true)
-      );
-      const hiddenTk = (book.tickers || []).length - shownTickers.length;
+      const p = G.state.prefs;
+      if (!p.bookAssetClass) p.bookAssetClass = "stock";
+      if (!p.bookSector) p.bookSector = "ALL";
+      const clsOf = (item) => {
+        if (item.asset_class) return item.asset_class;
+        const tk = String(item.ticker || "");
+        if (/^XX[A-Z0-9]{4,}$/i.test(tk)) return "bond";
+        if (/\b(call|put)\b/i.test(String(item.asset || ""))) return "option";
+        return "stock";
+      };
+
+      const allTks = book.tickers || [];
+      const allTrs = book.recent_trades || [];
+      const countCls = { stock: 0, option: 0, bond: 0 };
+      allTrs.forEach(t => { countCls[clsOf(t)] = (countCls[clsOf(t)] || 0) + 1; });
+
+      // Build sector list for the currently selected asset class
+      const secCounts = {};
+      allTrs.forEach(t => {
+        if (p.bookAssetClass !== "all" && clsOf(t) !== p.bookAssetClass) return;
+        const sec = t.sector || "Other";
+        secCounts[sec] = (secCounts[sec] || 0) + 1;
+      });
+      const sectorList = Object.keys(secCounts).sort((a, b) => secCounts[b] - secCounts[a]);
+      if (p.bookSector !== "ALL" && !secCounts[p.bookSector]) p.bookSector = "ALL";
+
+      // Filter bar inside widget 14: STOCKS / OPTIONS / BONDS / ALL + SECTOR dropdown
+      const fRow = el("div", {
+        class: "toolbar",
+        style: "flex-wrap:wrap;gap:5px;padding:3px 6px;border-bottom:1px solid var(--line);background:#070707"
+      });
+      const segCls = el("div", { class: "seg", style: "display:inline-flex;border:1px solid var(--line2);border-radius:2px;background:#050505" });
+      [
+        ["STOCKS", "stock", countCls.stock],
+        ["OPTIONS", "option", countCls.option],
+        ["BONDS", "bond", countCls.bond],
+        ["ALL", "all", allTrs.length]
+      ].forEach(([lab, val, cnt]) => {
+        const on = p.bookAssetClass === val;
+        segCls.appendChild(el("button", {
+          class: on ? "on" : "",
+          style: (on ? "background:var(--org);color:#000;font-weight:800;" : "") + "font-size:9px;padding:2px 6px",
+          text: `${lab} (${cnt || 0})`,
+          onclick: () => {
+            p.bookAssetClass = val;
+            p.bookSector = "ALL";
+            G.app.savePrefs();
+            G.app.rerender("polbook");
+          }
+        }));
+      });
+      fRow.appendChild(segCls);
+
+      const sel = el("select", {
+        style: "margin-left:auto;background:#0A0A0A;border:1px solid var(--line2);color:var(--ink);font:10px var(--mono);padding:2px 6px;border-radius:2px;max-width:170px",
+        onchange: (e) => {
+          p.bookSector = e.target.value || "ALL";
+          G.app.savePrefs();
+          G.app.rerender("polbook");
+        }
+      });
+      const optAll = el("option", { value: "ALL", text: "ALL SECTORS" });
+      if (p.bookSector === "ALL") optAll.selected = true;
+      sel.appendChild(optAll);
+      sectorList.forEach(s => {
+        const o = el("option", { value: s, text: `${s} (${secCounts[s]})` });
+        if (p.bookSector === s) o.selected = true;
+        sel.appendChild(o);
+      });
+      fRow.appendChild(sel);
+      body.appendChild(fRow);
+
+      const matchBook = (item) => {
+        if (p.bookAssetClass !== "all" && clsOf(item) !== p.bookAssetClass) return false;
+        if (p.bookSector !== "ALL" && (item.sector || "Other") !== p.bookSector) return false;
+        return true;
+      };
+      const shownTickers = allTks.filter(matchBook);
+      const shownTrades = allTrs.filter(matchBook);
       body.appendChild(el("div", {
         class: "pad faint", style: "font-size:9px",
-        text: `${shownTrades.length} trades · ${shownTickers.length} tickers · ${assetMode === "bonds" ? "BONDS/UNLISTED" : (assetMode === "all" ? "ALL ASSETS" : "STOCKS/ETFS")}${hiddenTk && assetMode === "listed" ? ` (${hiddenTk} bonds/unlisted sep.)` : ""} · dates = trade date (TX)`
+        text: `${shownTrades.length} trades · ${shownTickers.length} tickers · ${p.bookAssetClass.toUpperCase()}${p.bookSector !== "ALL" ? " · " + p.bookSector : ""} · dates = trade date (TX)`
       }));
 
       const scroller = el("div", { class: "wire-scroll" });
