@@ -1044,10 +1044,13 @@ window.GMT = window.GMT || {};
 
       const s = (chart && chart.series) || [];
       if (chart && chart.offline) {
+        const isUnlisted = /^XX[A-Z0-9]{4,}$/i.test(tk);
         body.appendChild(el("div", {
           class: "pad",
           style: "color:var(--org);line-height:1.5",
-          text: "> live daily candles for " + tk + " require the FastAPI backend (static snapshot mode)."
+          text: isUnlisted
+            ? "> " + tk + " is an unlisted / non-public asset (no exchange ticker or candle history)."
+            : "> no daily candle history available for " + tk + " (delisted, private, or not listed on Yahoo Finance)."
         }));
         return;
       }
