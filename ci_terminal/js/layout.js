@@ -362,6 +362,12 @@ window.GMT = window.GMT || {};
     applyPreset(name) {
       const spec = PRESETS[name];
       if (!spec) return;
+      if (!Array.isArray(this.layout) || !this.layout.length) {
+        this.layout = Object.keys(G.widgets.WIDGETS).map(id => {
+          const d = DEFAULTS.find(x => x.id === id) || { x: 0, y: 99, w: 4, h: 6 };
+          return { id: id, x: d.x, y: d.y, w: d.w, h: d.h, visible: false };
+        });
+      }
       this.layout.forEach(i => {
         const s = spec.find(x => x.id === i.id);
         if (s) { Object.assign(i, JSON.parse(JSON.stringify(s)), { visible: true, min: false }); }

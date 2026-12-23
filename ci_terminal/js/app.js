@@ -308,21 +308,21 @@ window.GMT = window.GMT || {};
       }));
       bar.appendChild(grow);
       // Workspace Desk Presets & Screen Organizer
-      const presets = el("div", { class: "seg", role: "group", "aria-label": "workspace desks" });
+      const presets = el("div", { class: "seg cmd-presets", role: "group", "aria-label": "workspace desks" });
       [
-        ["CONGRESS", "🏛️ CONGRESS"],
-        ["DOSSIER", "👤 DOSSIER"],
-        ["RANKINGS", "🏆 RANKINGS"],
-        ["MARKET", "📈 MARKETS"],
-        ["NEWS", "📰 LIVE NEWS"],
-        ["ALL", "✦ FULL DESK"]
+        ["CONGRESS", "CONGRESS"],
+        ["DOSSIER", "DOSSIER"],
+        ["RANKINGS", "RANKINGS"],
+        ["MARKET", "MARKETS"],
+        ["NEWS", "NEWS"],
+        ["ALL", "FULL"]
       ].forEach(([name, lab]) => {
         presets.appendChild(el("button", {
+          class: "cmd-preset-btn",
           text: lab,
           title: "Switch to desk: " + name,
           "aria-pressed": G.state.prefs.preset === name,
           id: "preset-" + name,
-          style: "font-weight:700;padding:2px 8px;font-size:10px;",
           onclick: () => {
             G.layout.applyPreset(name);
             app.syncPresetButtons();
@@ -335,9 +335,9 @@ window.GMT = window.GMT || {};
 
       bar.appendChild(el("button", {
         id: "btn-organize",
-        text: "📐 AUTO-ARRANGE",
+        class: "cmd-act cmd-act-dark",
+        text: "FIT",
         title: "Auto-arrange and snap panels to top of screen",
-        style: "background:#000;color:var(--org);border:1px solid #000;font-weight:800;padding:2px 10px;font-size:10px;margin:2px 4px;border-radius:2px;cursor:pointer",
         onclick: () => {
           const cur = G.state.prefs.preset || "CONGRESS";
           G.layout.applyPreset(cur);
@@ -347,14 +347,14 @@ window.GMT = window.GMT || {};
         }
       }));
 
-      bar.appendChild(el("button", { id: "btn-edit", text: "EDIT", title: "EDIT LAYOUT mode [E] — gates drag/resize", "aria-pressed": false, onclick: () => app.toggleEdit() }));
-      bar.appendChild(el("button", { id: "btn-add", text: "+WIDGET", title: "add/restore widget [A]", onclick: () => app.toggleAddMenu() }));
-      bar.appendChild(el("button", { id: "btn-reset", text: "RESET", title: "reset default layout [R]", onclick: () => { G.layout.resetDefault(); app.syncPresetButtons(); } }));
-      bar.appendChild(el("button", { id: "btn-dstatus", text: "DATA", title: "DATA STATUS panel [D]", onclick: () => app.toggleDStatus() }));
+      bar.appendChild(el("button", { id: "btn-edit", class: "cmd-act", text: "EDIT", title: "EDIT LAYOUT mode [E] — gates drag/resize", "aria-pressed": false, onclick: () => app.toggleEdit() }));
+      bar.appendChild(el("button", { id: "btn-add", class: "cmd-act", text: "+WIDGET", title: "add/restore widget [A]", onclick: () => app.toggleAddMenu() }));
+      bar.appendChild(el("button", { id: "btn-reset", class: "cmd-act", text: "RESET", title: "reset default layout [R]", onclick: () => { G.layout.resetDefault(); app.syncPresetButtons(); } }));
+      bar.appendChild(el("button", { id: "btn-dstatus", class: "cmd-act", text: "DATA", title: "DATA STATUS panel [D]", onclick: () => app.toggleDStatus() }));
       app.tickCmdClock();
     },
     syncPresetButtons() {
-      ["CONGRESS", "MARKET", "NEWS", "ALL"].forEach(n => {
+      ["CONGRESS", "DOSSIER", "RANKINGS", "MARKET", "NEWS", "ALL"].forEach(n => {
         const b = U.$("#preset-" + n);
         if (b) b.setAttribute("aria-pressed", G.state.prefs.preset === n);
       });
@@ -619,11 +619,10 @@ window.GMT = window.GMT || {};
           app.buildTape();
           const tp = U.$("#tape-pause");
           if (tp && G.state.prefs.tapePaused) { tp.textContent = "▶"; tp.setAttribute("aria-pressed", "true"); }
-          if (localStorage.getItem("gmt.layout_unified_v6") !== "true") {
+          G.layout.load();
+          if (localStorage.getItem("gmt.layout_unified_v7") !== "true" || !G.layout.visibleItems().length) {
             G.layout.applyPreset("CONGRESS");
-            localStorage.setItem("gmt.layout_unified_v6", "true");
-          } else {
-            G.layout.load();
+            localStorage.setItem("gmt.layout_unified_v7", "true");
           }
           G.layout.mount();
           app.renderAll();

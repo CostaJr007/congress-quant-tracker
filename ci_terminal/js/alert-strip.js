@@ -73,9 +73,9 @@ window.GMT = window.GMT || {};
     if (t.transaction_date) p.focusTradeDate = t.transaction_date;
     if (t.transaction_type) p.focusTradeType = sideInfo(t.transaction_type).label;
     G.app.savePrefs();
-    if (typeof G.app.refreshFocus === "function") {
-      G.app.refreshFocus();
-    } else {
+    if (typeof G.app.onCongressFocus === "function") {
+      G.app.onCongressFocus();
+    } else if (typeof G.app.renderAll === "function") {
       G.app.renderAll();
     }
   }
