@@ -187,7 +187,9 @@ window.GMT = window.GMT || {};
           }
           // keep returns in sync with month filters
           app.loadReturns();
-          return app.onCongressFocus();
+          // Don't let secondary focus endpoints (holders/chart/polbook) clear the loaded wire
+          app.onCongressFocus().catch(() => {});
+          return r.data;
         })
         .catch(err => {
           G.state.wireError = String(err && err.message || err);
@@ -379,6 +381,7 @@ window.GMT = window.GMT || {};
     /* ---------- ticker tape ---------- */
     buildTape() {
       const track = U.$("#tape-track");
+      if (!track || !Array.isArray(G.datasets.tape) || !G.datasets.tape.length) return;
       track.innerHTML = "";
       const mk = () => G.datasets.tape.map(r => {
         const it = el("div", { class: "tape-item", tabindex: "0", role: "button", "aria-label": r.sym + " " + r.last + " " + U.fmtPct(r.chgPct) });
@@ -387,7 +390,7 @@ window.GMT = window.GMT || {};
           `<span class="last num">${U.fmtNum(r.last, 2)}</span>` +
           `<span class="num ${U.cls(r.chg)}">${U.arrow(r.chg)} ${U.fmtChg(r.chg, 2)}</span>` +
           `<span class="num ${U.cls(r.chgPct)}">${U.fmtPct(r.chgPct)}</span>` +
-          `<span class="faint state-${U.esc(r.state)}" style="font-size:9px">${U.esc(r.state)}</span>`;
+          `<span class="faint state-${U.esc(r.state)}" style="font-size:10px">${U.esc(r.state)}</span>`;
         const open = () => { app.setFocus(r.sym); };
         it.addEventListener("click", open);
         it.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
@@ -397,6 +400,8 @@ window.GMT = window.GMT || {};
       app.startTape();
     },
     startTape() {
+      if (app._tapeStarted) return;
+      app._tapeStarted = true;
       const bar = U.$("#tapebar"), track = U.$("#tape-track");
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reduced) { bar.classList.add("static"); return; }
