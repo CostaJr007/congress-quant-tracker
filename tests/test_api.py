@@ -223,13 +223,6 @@ def test_terminal_congress_months(client):
     assert r.status_code == 200
 
 
-def test_terminal_chat_models(client):
-    r = client.get("/api/terminal/chat/models")
-    assert r.status_code == 200
-    providers = {p["id"] for p in r.json()["providers"]}
-    assert {"groq", "openai", "local"} <= providers
-
-
 def test_terminal_dataset_alias_rejects_reserved(client):
     r = client.get("/api/terminal/congress")
     assert r.status_code == 404

@@ -1,21 +1,15 @@
-"""CI://TERMINAL live feed endpoints (market + congress + copilot)."""
+"""CI://TERMINAL live feed endpoints (market + congress)."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
 
 from congress_quant_tracker.config import settings
 from server.deps import get_db
 
 router = APIRouter()
-
-
-class ChatRequest(BaseModel):
-    messages: list[dict]
-    provider: str = "groq"
 
 
 @router.get("/api/terminal/health")
@@ -295,52 +289,11 @@ def api_terminal_market_chart(
     }
 
 
-@router.get("/api/terminal/chat/models")
-def api_chat_models():
-    """List available AI Copilot models and providers."""
-    return {
-        "providers": [
-            {
-                "id": "groq",
-                "name": "Groq — Llama 3.3 70B",
-                "badge": "FREE / ULTRA-FAST",
-                "available": bool(settings.GROQ_API_KEY),
-                "is_default": True,
-            },
-            {
-                "id": "openai",
-                "name": "OpenAI — GPT-4o Mini",
-                "badge": "ADVANCED REASONING",
-                "available": bool(settings.OPENAI_API_KEY),
-                "is_default": False,
-            },
-            {
-                "id": "local",
-                "name": "Local Llama Server",
-                "badge": "100% OFFLINE / PRIVATE",
-                "available": True,
-                "is_default": False,
-            },
-        ],
-        "default_provider": "groq",
-    }
-
-
-@router.post("/api/terminal/chat")
-async def api_chat(req: ChatRequest):
-    """Execute CongressQuant AI Copilot analysis."""
-    from congress_quant_tracker.agent.copilot import CopilotAgent
-
-    agent = CopilotAgent(provider=req.provider)
-    result = await agent.chat(req.messages)
-    return result
-
-
 @router.get("/api/terminal/{dataset}")
 def api_terminal_dataset_path(dataset: str):
     """Alias: /api/terminal/tape → same as ?dataset=tape.
     Skip reserved path segments handled by more specific routes above.
     """
-    if dataset in ("congress", "market", "health", "dataset", "chat"):
+    if dataset in ("congress", "market", "health", "dataset"):
         raise HTTPException(status_code=404, detail="use nested terminal routes")
     return api_terminal_dataset(dataset=dataset)

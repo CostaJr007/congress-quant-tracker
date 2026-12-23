@@ -21,7 +21,7 @@ class Settings:
     ANTHROPIC_BASE_URL: str | None = os.getenv("ANTHROPIC_BASE_URL") or None
     LLM_MODEL: str = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
 
-    # Groq (fast OpenAI-compatible LLM for PTR extraction & Copilot)
+    # Groq (fast OpenAI-compatible LLM for PTR extraction)
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 
