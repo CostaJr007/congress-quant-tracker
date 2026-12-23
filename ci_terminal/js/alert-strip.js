@@ -181,7 +181,9 @@ window.GMT = window.GMT || {};
   function loadAlertStrip() {
     var root = document.getElementById("alert-strip");
     if (!root || location.protocol === "file:") return Promise.resolve();
-    return fetch("/api/dashboard")
+    var isStaticHost = /\.vercel\.app$/i.test(location.hostname || "");
+    var first = isStaticHost ? fetch("snapshot/dashboard.json") : fetch("/api/dashboard");
+    return first
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();

@@ -83,6 +83,29 @@ window.GMT = window.GMT || {};
       if (!url) return Promise.reject(new Error("no endpoint for " + dataset));
       const t0 = performance.now();
       const sep = url.indexOf("?") >= 0 ? "&" : "?";
+      const loadSnap = () => {
+        const snapName = dataset === "sectors" ? "sectors_mkt" : dataset;
+        return U.fetchJson("snapshot/" + encodeURIComponent(snapName) + ".json", 8000)
+          .then(j => {
+            status.live.state = "OK";
+            status.live.lastSuccess = U.nowIso();
+            status.live.error = null;
+            status.live.fallback = "static snapshot";
+            emit();
+            return {
+              data: j.data,
+              prov: {
+                adapter: "snapshot", source: "ci-terminal snapshot",
+                asof: j.asof || U.nowIso(), mode: "SNAP",
+                latencyMs: Math.round(performance.now() - t0), error: null, fallback: "static snapshot",
+                convention: j.convention || "cached yfinance snapshot"
+              }
+            };
+          });
+      };
+      // Static-first on Vercel hosting to avoid needless /api/* 404 probes
+      const isStaticHost = typeof location !== "undefined" && /\.vercel\.app$/i.test(location.hostname || "");
+      if (isStaticHost) return loadSnap();
       return U.fetchJson(url + sep + "dataset=" + encodeURIComponent(dataset), (c && c.timeoutMs) || 12000)
         .then(j => {
           status.live.state = "OK";
@@ -100,32 +123,14 @@ window.GMT = window.GMT || {};
           };
         })
         .catch(err => {
-          const snapName = dataset === "sectors" ? "sectors_mkt" : dataset;
-          return U.fetchJson("snapshot/" + encodeURIComponent(snapName) + ".json", 8000)
-            .then(j => {
-              status.live.state = "OK";
-              status.live.lastSuccess = U.nowIso();
-              status.live.error = null;
-              status.live.fallback = "static snapshot";
-              emit();
-              return {
-                data: j.data,
-                prov: {
-                  adapter: "snapshot", source: "ci-terminal snapshot",
-                  asof: j.asof || U.nowIso(), mode: "SNAP",
-                  latencyMs: Math.round(performance.now() - t0), error: null, fallback: "static snapshot",
-                  convention: j.convention || "cached yfinance snapshot"
-                }
-              };
-            })
-            .catch(() => {
-              status.live.state = "ERROR";
-              status.live.error = String(err && err.message || err);
-              status.live.fallback = "live market failed → DEMO";
-              status.live.latencyMs = Math.round(performance.now() - t0);
-              emit();
-              throw err;
-            });
+          return loadSnap().catch(() => {
+            status.live.state = "ERROR";
+            status.live.error = String(err && err.message || err);
+            status.live.fallback = "live market failed → DEMO";
+            status.live.latencyMs = Math.round(performance.now() - t0);
+            emit();
+            throw err;
+          });
         });
     }
   };
@@ -211,7 +216,9 @@ window.GMT = window.GMT || {};
     },
     fetch(path, timeout) {
       const t0 = performance.now();
-      return U.fetchJson(path, timeout || 12000).then(j => {
+      const isStaticHost = typeof location !== "undefined" && /\.vercel\.app$/i.test(location.hostname || "");
+      const req = isStaticHost ? Promise.reject(new Error("static-snapshot-mode")) : U.fetchJson(path, timeout || 12000);
+      return req.then(j => {
         status.congressLive.state = "OK";
         status.congressLive.lastSuccess = U.nowIso();
         status.congressLive.latencyMs = Math.round(performance.now() - t0);
@@ -225,19 +232,21 @@ window.GMT = window.GMT || {};
         const clean = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
         const qs = new URLSearchParams(qIdx >= 0 ? rawUrl.slice(qIdx + 1) : "");
 
+        const rewritePhotos = (rows) => {
+          if (!Array.isArray(rows)) return;
+          rows.forEach(r => {
+            if (r && r.photo_url && String(r.photo_url).startsWith("/politicians/") && r.bioguide_id) {
+              r.photo_url = "https://unitedstates.github.io/images/congress/225x275/" + r.bioguide_id + ".jpg";
+            }
+          });
+        };
+
         const loadAllWire = () => {
           if (!CongressLive._snapWirePromise) {
             CongressLive._snapWirePromise = U.fetchJson("snapshot/wire_all.json", 12000)
               .catch(() => U.fetchJson("snapshot/wire.json", 8000))
               .then(j => {
-                // Rewrite backend-only /politicians/*.jpg paths so static hosting avoids 404 storms
-                if (j && Array.isArray(j.data)) {
-                  j.data.forEach(r => {
-                    if (r.photo_url && String(r.photo_url).startsWith("/politicians/") && r.bioguide_id) {
-                      r.photo_url = "https://unitedstates.github.io/images/congress/225x275/" + r.bioguide_id + ".jpg";
-                    }
-                  });
-                }
+                if (j && Array.isArray(j.data)) rewritePhotos(j.data);
                 return j;
               });
           }
@@ -455,41 +464,78 @@ window.GMT = window.GMT || {};
 
         if (clean.endsWith("/congress/returns")) {
           const mode = (qs.get("mode") || "member").toLowerCase();
-          markSnap();
-          return {
-            data: {
-              mode: mode,
-              scored: 0,
-              skipped: 0,
-              tickers_priced: 0,
-              rows: [],
-              offline: true
-            },
-            mode: "SNAPSHOT",
-            source: "snapshot (live pricing API offline)",
-            asof: U.nowIso()
-          };
+          const month = (qs.get("month") || "").trim();
+          const side = (qs.get("side") || "ALL").toUpperCase();
+          const ch = (qs.get("chamber") || "ALL").toLowerCase();
+          const primaryFile = month ? ("snapshot/returns/" + encodeURIComponent(month) + ".json") : "snapshot/returns_all.json";
+          return U.fetchJson(primaryFile, 8000)
+            .catch(() => U.fetchJson("snapshot/returns_all.json", 8000))
+            .then(j => {
+              let d = (j && j.data) ? Object.assign({}, j.data) : null;
+              if (d && Array.isArray(d.rows)) {
+                rewritePhotos(d.rows);
+                if (ch !== "all") {
+                  d.rows = d.rows.filter(r => String(r.chamber || "").toLowerCase() === ch);
+                }
+              }
+              markSnap();
+              return {
+                data: d || { mode: mode, scored: 0, skipped: 0, tickers_priced: 0, rows: [], offline: true },
+                mode: "SNAPSHOT",
+                source: "yfinance precomputed snapshot",
+                asof: (j && j.asof) || U.nowIso()
+              };
+            })
+            .catch(() => {
+              markSnap();
+              return {
+                data: { mode: mode, scored: 0, skipped: 0, tickers_priced: 0, rows: [], offline: true },
+                mode: "SNAPSHOT",
+                source: "snapshot (returns unavailable for " + (month || side) + ")",
+                asof: U.nowIso()
+              };
+            });
         }
 
         if (clean.indexOf("/api/terminal/market/") >= 0) {
           const tkr = decodeURIComponent(clean.split("/api/terminal/market/")[1] || "").toUpperCase();
-          markSnap();
-          return {
-            data: {
-              ticker: tkr,
-              series: [],
-              offline: true
-            },
-            mode: "SNAPSHOT",
-            source: "snapshot (live price API offline)",
-            asof: U.nowIso()
-          };
+          const safe = tkr.replace(/[^A-Z0-9.\-]/g, "_");
+          return U.fetchJson("snapshot/charts/" + encodeURIComponent(safe) + ".json", 8000)
+            .then(j => {
+              markSnap();
+              return {
+                data: (j && j.data) || { ticker: tkr, series: [], offline: true },
+                mode: "SNAPSHOT",
+                source: (j && j.source) || "yfinance daily snapshot",
+                asof: (j && j.asof) || U.nowIso()
+              };
+            })
+            .catch(() => {
+              markSnap();
+              return {
+                data: { ticker: tkr, series: [], offline: true },
+                mode: "SNAPSHOT",
+                source: "snapshot (no cached chart for " + tkr + ")",
+                asof: U.nowIso()
+              };
+            });
+        }
+
+        if (clean.endsWith("/congress/sector")) {
+          const sec = (qs.get("sector") || "Technology").trim();
+          const slug = sec.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "technology";
+          return U.fetchJson("snapshot/sectors/" + encodeURIComponent(slug) + ".json", 8000)
+            .catch(() => U.fetchJson("snapshot/sector.json", 8000))
+            .then(j => {
+              if (j && j.data && Array.isArray(j.data.politicians)) rewritePhotos(j.data.politicians);
+              markSnap();
+              return j;
+            });
         }
 
         let snapFile = null;
         if (clean.endsWith("/congress/summary")) snapFile = "snapshot/summary.json";
         else if (clean.endsWith("/congress/sectors")) snapFile = "snapshot/sectors.json";
-        else if (clean.endsWith("/congress/sector")) snapFile = "snapshot/sector.json";
         if (snapFile) {
           return U.fetchJson(snapFile, 8000).then(j => {
             markSnap();
