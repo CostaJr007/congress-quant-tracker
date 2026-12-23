@@ -1065,8 +1065,9 @@ window.GMT = window.GMT || {};
         p.chartStyleVersion = 2;
         G.app.savePrefs();
       }
+      if (!p.chartRange) p.chartRange = "ALL";
 
-      const bar = el("div", { class: "toolbar" });
+      const bar = el("div", { class: "toolbar", style: "flex-wrap:wrap;gap:4px" });
       bar.appendChild(el("span", { class: "org", style: "font-weight:800;font-size:13px", text: tk }));
       if (p.focusPolitician) {
         bar.appendChild(el("span", { class: "dim", style: "font-size:10px", text: p.focusPolitician.slice(0, 22) }));
@@ -1087,10 +1088,56 @@ window.GMT = window.GMT || {};
       bar.appendChild(btn("LINE", p.chartStyle === "line", () => {
         p.chartStyle = "line"; G.app.savePrefs(); G.app.rerender("focuschart");
       }));
+      // zoom range buttons
+      const segZoom = el("div", { class: "seg", style: "display:inline-flex;border:1px solid var(--line2);border-radius:2px;background:#050505" });
+      [["1M", "1M"], ["3M", "3M"], ["6M", "6M"], ["ALL", "ALL"]].forEach(([lab, val]) => {
+        const on = (p.chartRange || "ALL") === val;
+        segZoom.appendChild(el("button", {
+          class: on ? "on" : "",
+          style: (on ? "background:var(--org);color:#000;font-weight:800;" : "") + "font-size:9px;padding:1px 5px",
+          text: lab,
+          title: "Zoom range: " + lab,
+          onclick: () => { p.chartRange = val; G.app.savePrefs(); G.app.rerender("focuschart"); }
+        }));
+      });
+      bar.appendChild(segZoom);
+
+      // fullscreen toggle button
+      const winEl = document.getElementById("w-focuschart");
+      const isFull = winEl && winEl.dataset.chartFull === "1";
+      bar.appendChild(el("button", {
+        text: isFull ? "✕ EXIT" : "⛶ FULL",
+        title: isFull ? "Exit fullscreen (Esc)" : "Expand chart fullscreen",
+        style: "margin-left:auto;font-size:9px;font-weight:800;padding:1px 7px;border:1px solid " + (isFull ? "var(--org)" : "var(--line2)") + ";color:" + (isFull ? "#000" : "var(--org)") + ";background:" + (isFull ? "var(--org)" : "#121212"),
+        onclick: () => {
+          const w = document.getElementById("w-focuschart");
+          if (!w) return;
+          const next = w.dataset.chartFull !== "1";
+          w.dataset.chartFull = next ? "1" : "0";
+          if (next) {
+            w.dataset.prevStyle = w.getAttribute("style") || "";
+            w.style.cssText = "position:fixed;inset:8px;z-index:9500;grid-column:auto;grid-row:auto;display:flex;flex-direction:column;background:#000;border:1px solid var(--org);box-shadow:0 0 0 9999px rgba(0,0,0,0.85)";
+            const escHandler = (e) => {
+              if (e.key === "Escape") {
+                document.removeEventListener("keydown", escHandler);
+                if (w.dataset.chartFull === "1") {
+                  w.dataset.chartFull = "0";
+                  w.setAttribute("style", w.dataset.prevStyle || "");
+                  G.app.rerender("focuschart");
+                }
+              }
+            };
+            document.addEventListener("keydown", escHandler);
+          } else {
+            w.setAttribute("style", w.dataset.prevStyle || "");
+          }
+          G.app.rerender("focuschart");
+        }
+      }));
       if (prov && prov.mode) bar.appendChild(el("span", { class: "chip " + (prov.mode === "LIVE" ? "live" : "demo"), text: prov.mode }));
       body.appendChild(bar);
 
-      const s = (chart && chart.series) || [];
+      const sFull = (chart && chart.series) || [];
       if (chart && chart.offline) {
         const isUnlisted = /^XX[A-Z0-9]{4,}$/i.test(tk);
         body.appendChild(el("div", {
@@ -1102,10 +1149,13 @@ window.GMT = window.GMT || {};
         }));
         return;
       }
-      if (s.length < 2) {
+      if (sFull.length < 2) {
         body.appendChild(el("div", { class: "pad dim", text: "> chart loading for " + tk + "…" }));
         return;
       }
+      const rangeMap = { "1M": 22, "3M": 63, "6M": 126 };
+      const take = rangeMap[p.chartRange] || sFull.length;
+      const s = sFull.slice(-Math.min(take, sFull.length));
       const last = s[s.length - 1], prev = s[s.length - 2];
       const chg = +(last.c - prev.c).toFixed(2);
       const chgPct = +(chg / prev.c * 100).toFixed(2);
@@ -1159,25 +1209,54 @@ window.GMT = window.GMT || {};
         return String(side || "").toUpperCase() === "BUY" ? "BUY" : "SELL";
       };
       const findClose = (iso) => {
-        if (!iso || !s.length) return null;
-        const b = s.find(row => row.d === iso) || s.find(row => row.d >= iso);
+        if (!iso || !sFull.length) return null;
+        const b = sFull.find(row => row.d === iso) || sFull.find(row => row.d >= iso);
         return b ? b.c : null;
       };
-      const tradeEvents = (book && Array.isArray(book.recent_trades))
-        ? book.recent_trades
-            .filter(t => String(t.ticker || "").toUpperCase() === tkUp && t.trade_date)
-            .slice(0, 18)
-            .map(t => ({
-              date: String(t.trade_date).slice(0, 10),
-              side: String(t.side || "").toUpperCase(),
-              hint: t.position_hint || null,
-              label: fullBadge(t.side, t.position_hint),
-              shortLabel: shortBadge(t.side, t.position_hint),
-              price: findClose(String(t.trade_date).slice(0, 10)),
-              amount: t.amount || ""
-            }))
-            .sort((a, b) => a.date.localeCompare(b.date))
+      const allTickerTrades = (book && Array.isArray(book.recent_trades))
+        ? book.recent_trades.filter(t => String(t.ticker || "").toUpperCase() === tkUp && t.trade_date)
         : [];
+      // Estimated midpoint dollar volume for this politician on this ticker
+      let estBuyVol = 0, estSellVol = 0, estBuyN = 0, estSellN = 0;
+      const fmtUsd = (v) => {
+        const av = Math.abs(v);
+        if (av >= 1e6) return "$" + (av / 1e6).toFixed(2) + "M";
+        if (av >= 1e3) return "$" + Math.round(av / 1e3) + "K";
+        return "$" + Math.round(av);
+      };
+      allTickerTrades.forEach(t => {
+        const vmin = Number(t.amount_min || t.value_min || 0);
+        const vmax = Number(t.amount_max || t.value_max || 0);
+        const mid = (vmin > 0 && vmax > 0) ? (vmin + vmax) / 2 : (vmin || vmax || 0);
+        if (String(t.side || "").toUpperCase() === "BUY") { estBuyVol += mid; estBuyN++; }
+        else { estSellVol += mid; estSellN++; }
+      });
+      if (allTickerTrades.length) {
+        const net = estBuyVol - estSellVol;
+        const netCol = net >= 0 ? "#00C176" : "#FF4D4F";
+        const volRow = el("div", {
+          style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:3px 8px;background:#080808;border-bottom:1px solid var(--line);font-size:10px"
+        });
+        volRow.innerHTML =
+          `<span class="faint" style="font-size:9px;font-weight:800" title="Official disclosures report dollar ranges; midpoint estimate only">EST. VOL (mid):</span>` +
+          `<span style="color:#00C176;font-weight:800">▲ BUY ${fmtUsd(estBuyVol)} <span class="faint">(${estBuyN})</span></span>` +
+          `<span style="color:#FF4D4F;font-weight:800">▼ SELL ${fmtUsd(estSellVol)} <span class="faint">(${estSellN})</span></span>` +
+          `<span style="color:${netCol};font-weight:800">NET ${net >= 0 ? "+" : "−"}${fmtUsd(net)}</span>`;
+        body.appendChild(volRow);
+      }
+
+      const tradeEvents = allTickerTrades
+        .slice(0, 18)
+        .map(t => ({
+          date: String(t.trade_date).slice(0, 10),
+          side: String(t.side || "").toUpperCase(),
+          hint: t.position_hint || null,
+          label: fullBadge(t.side, t.position_hint),
+          shortLabel: shortBadge(t.side, t.position_hint),
+          price: findClose(String(t.trade_date).slice(0, 10)),
+          amount: t.amount || ""
+        }))
+        .sort((a, b) => a.date.localeCompare(b.date));
 
       // Compact date + price chip strip for every plotted trade on this ticker
       if (tradeEvents.length) {
@@ -1197,6 +1276,19 @@ window.GMT = window.GMT || {};
         });
         body.appendChild(strip);
       }
+
+      // Mouse-wheel zoom cycles 1M <-> 3M <-> 6M <-> ALL
+      box.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const order = ["1M", "3M", "6M", "ALL"];
+        const cur = order.indexOf(p.chartRange || "ALL");
+        const nextIdx = e.deltaY < 0 ? Math.max(0, cur - 1) : Math.min(order.length - 1, cur + 1);
+        if (nextIdx !== cur) {
+          p.chartRange = order[nextIdx];
+          G.app.savePrefs();
+          G.app.rerender("focuschart");
+        }
+      }, { passive: false });
 
       body.appendChild(box);
       requestAnimationFrame(() => {
