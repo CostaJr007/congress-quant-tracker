@@ -428,7 +428,7 @@ window.GMT = window.GMT || {};
               if (!byTk[tk]) {
                 byTk[tk] = {
                   ticker: tk, trades: 0, buys: 0, sells: 0,
-                  last_trade_date: null, last_filing_date: null, last_side: null
+                  last_trade_date: null, last_filing_date: null, last_side: null, last_position_hint: null
                 };
               }
               byTk[tk].trades++;
@@ -438,6 +438,7 @@ window.GMT = window.GMT || {};
               if (td && (!byTk[tk].last_trade_date || td >= byTk[tk].last_trade_date)) {
                 byTk[tk].last_trade_date = td;
                 byTk[tk].last_side = r.side;
+                byTk[tk].last_position_hint = r.position_hint || null;
               }
               if (fd && (!byTk[tk].last_filing_date || fd >= byTk[tk].last_filing_date)) {
                 byTk[tk].last_filing_date = fd;

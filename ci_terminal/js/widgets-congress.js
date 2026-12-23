@@ -689,6 +689,18 @@ window.GMT = window.GMT || {};
 
       const scroller = el("div", { class: "wire-scroll" });
 
+      const sideBadge = (side, hint) => {
+        const s = String(side || "").toUpperCase();
+        const isBuy = s === "BUY";
+        if (hint === "exchange") return `<span class="dim" title="Exchange / share conversion">EXCH</span>`;
+        if (hint === "partial_exit") return `<span class="dn" style="font-weight:800" title="Partial sale (reduced long position, not a short)">SELL · PART</span>`;
+        if (hint === "full_exit") return `<span class="dn" style="font-weight:800" title="Full sale (closed long position, not a short)">SELL · FULL</span>`;
+        if (hint === "new_2y") return `<span class="up" style="font-weight:800" title="First buy seen in 2-year history (not guaranteed brand new)">BUY · NEW 2Y</span>`;
+        if (hint === "add") return `<span class="up" style="font-weight:800" title="Additional buy (prior purchase in 2-year history)">BUY · ADD</span>`;
+        if (s === "SELL") return `<span class="dn" style="font-weight:800" title="Sale (partial vs full not specified in PDF; usually closes/reduces long, not a short)">SELL</span>`;
+        return `<span class="${isBuy ? "up" : "dn"}" style="font-weight:800">${U.esc(s || "—")}</span>`;
+      };
+
       /* per-ticker with last trade date */
       scroller.appendChild(el("div", {
         class: "org", style: "font-size:9px;font-weight:800;padding:2px 2px 2px", text: "ASSETS (last trade)"
@@ -701,7 +713,7 @@ window.GMT = window.GMT || {};
         tr.innerHTML =
           `<td class="org" style="font-weight:800">${U.esc(t.ticker)}</td>` +
           `<td class="num" style="color:var(--ink);font-weight:700;white-space:nowrap">${U.esc(fmtDate(t.last_trade_date, true))}</td>` +
-          `<td class="${t.last_side === "BUY" ? "up" : "dn"}">${U.esc(t.last_side || "—")}</td>` +
+          `<td style="white-space:nowrap">${sideBadge(t.last_side, t.last_position_hint)}</td>` +
           `<td class="num dim">${t.trades}</td>` +
           `<td class="num dim">${t.buys || 0}/${t.sells || 0}</td>` +
           `<td class="faint" style="text-align:right;padding-right:6px;white-space:nowrap">${U.esc(fmtDate(t.last_filing_date, true))}</td>`;
@@ -727,7 +739,7 @@ window.GMT = window.GMT || {};
           tr.innerHTML =
             `<td class="num" style="font-weight:700">${U.esc(fmtDate(t.trade_date, true))}</td>` +
             `<td class="faint">${U.esc(fmtDate(t.filing_date, true))}</td>` +
-            `<td class="${t.side === "BUY" ? "up" : "dn"}" style="font-weight:800">${U.esc(t.side)}</td>` +
+            `<td style="white-space:nowrap">${sideBadge(t.side, t.position_hint)}</td>` +
             `<td class="org" style="font-weight:800">${U.esc(t.ticker || "—")}</td>` +
             `<td class="num dim" style="font-size:9px">${U.esc((t.amount || "—").replace(/\$/g, "").slice(0, 12))}</td>` +
             `<td class="num">${t.score != null ? t.score : "—"}</td>`;
