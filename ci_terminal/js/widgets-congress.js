@@ -37,7 +37,7 @@ window.GMT = window.GMT || {};
     if (tradeDate) G.state.prefs.focusTradeDate = tradeDate;
     else G.state.prefs.focusTradeDate = null;
     if (tradeType) G.state.prefs.focusTradeType = tradeType;
-    if (tradePrice != null) G.state.prefs.focusTradePrice = tradePrice;
+    G.state.prefs.focusTradePrice = tradePrice != null ? tradePrice : null;
     G.app.savePrefs();
     G.app.onCongressFocus();
   }

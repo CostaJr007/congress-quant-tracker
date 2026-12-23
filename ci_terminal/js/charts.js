@@ -21,6 +21,39 @@ window.GMT = window.GMT || {};
     return out;
   }
 
+  const MONTH_ABBR = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+  function drawDateAxis(svg, s, n, x, W, H, padL, padR, topY, bottomY) {
+    let lastPx = -999;
+    let prevYm = "";
+    for (let i = 0; i < n; i++) {
+      const d = String((s[i] && s[i].d) || "");
+      if (d.length < 10) continue;
+      const ym = d.slice(0, 7);
+      if (prevYm && ym !== prevYm) {
+        const px = x(i);
+        if (px - lastPx >= 42 && px < W - padR - 36) {
+          svg.appendChild(svgEl("line", { x1: px, x2: px, y1: topY, y2: bottomY, stroke: "#1c1c1c", "stroke-width": 1 }));
+          const m = Number(d.slice(5, 7)) - 1;
+          const lab = (m === 0 ? d.slice(0, 4) : (MONTH_ABBR[m] || d.slice(5, 7)));
+          const tx = svgEl("text", { x: px, y: H - 4, fill: "#8A8A8A", "font-size": 9, "text-anchor": "middle" });
+          tx.textContent = lab;
+          svg.appendChild(tx);
+          lastPx = px;
+        }
+      }
+      prevYm = ym;
+    }
+    const lastD = String((s[n - 1] && s[n - 1].d) || "");
+    if (lastD.length >= 10) {
+      const lm = Number(lastD.slice(5, 7)) - 1;
+      const lx = x(n - 1);
+      const tx = svgEl("text", { x: Math.min(lx, W - padR), y: H - 4, fill: "#B0B0B0", "font-size": 9, "text-anchor": "end" });
+      tx.textContent = (MONTH_ABBR[lm] || "") + " " + lastD.slice(8, 10);
+      svg.appendChild(tx);
+    }
+  }
+
   /* ---------- line + volume chart with crosshair & arrow-key nav ----------
      series: [{d, o,h,l,c,v}] — no weekend/holiday filling: points are sessions only. */
   function lineVolume(container, opts) {
@@ -51,12 +84,8 @@ window.GMT = window.GMT || {};
       svg.appendChild(tx);
     });
     // x date labels (~6)
-    const stepL = Math.max(1, Math.floor(n / 6));
-    for (let i = 0; i < n; i += stepL) {
-      const tx = svgEl("text", { x: U.clamp(x(i) - 14, 0, W - 60), y: H - 4, fill: "#5C5C5C", "font-size": 8 });
-      tx.textContent = s[i].d.slice(5);
-      svg.appendChild(tx);
-    }
+    // x date labels (clean month boundaries + rightmost date)
+    drawDateAxis(svg, s, n, x, W, H, padL, padR, padT, padT + priceH + 4 + volH);
     // volume bars (amber)
     const bw = Math.max(1, (W - padL - padR) / n * 0.62);
     s.forEach((p, i) => {
@@ -211,12 +240,8 @@ window.GMT = window.GMT || {};
       tx.textContent = U.fmtNum(t, opts.dp != null ? opts.dp : U.dpFor(t));
       svg.appendChild(tx);
     });
-    const stepL = Math.max(1, Math.floor(n / 6));
-    for (let i = 0; i < n; i += stepL) {
-      const tx = svgEl("text", { x: U.clamp(x(i) - 14, 0, W - 60), y: H - 4, fill: "#5C5C5C", "font-size": 8 });
-      tx.textContent = s[i].d.slice(5);
-      svg.appendChild(tx);
-    }
+    // x date labels (clean month boundaries + rightmost date)
+    drawDateAxis(svg, s, n, x, W, H, padL, padR, padT, padT + priceH + 4 + volH);
 
     // volume bars
     s.forEach((p, i) => {
