@@ -220,20 +220,149 @@ window.GMT = window.GMT || {};
         emit();
         return j;
       }).catch(err => {
-        const clean = String(path || "").split("?")[0];
+        const rawUrl = String(path || "");
+        const qIdx = rawUrl.indexOf("?");
+        const clean = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+        const qs = new URLSearchParams(qIdx >= 0 ? rawUrl.slice(qIdx + 1) : "");
+
+        const loadAllWire = () => {
+          if (!CongressLive._snapWirePromise) {
+            CongressLive._snapWirePromise = U.fetchJson("snapshot/wire_all.json", 12000)
+              .catch(() => U.fetchJson("snapshot/wire.json", 8000));
+          }
+          return CongressLive._snapWirePromise;
+        };
+
+        const markSnap = () => {
+          status.congressLive.state = "OK";
+          status.congressLive.lastSuccess = U.nowIso();
+          status.congressLive.error = null;
+          status.congressLive.fallback = "static snapshot";
+          emit();
+        };
+
+        if (clean.endsWith("/congress/wire")) {
+          return loadAllWire().then(j => {
+            const all = (j && j.data) || [];
+            const df = (qs.get("date_field") || "filing").toLowerCase() === "trade" ? "trade_date" : "filing_date";
+            const month = (qs.get("month") || "").trim();
+            const ch = (qs.get("chamber") || "").toLowerCase();
+            const pa = (qs.get("party") || "").toUpperCase();
+            const si = (qs.get("side") || "").toUpperCase();
+            const q = (qs.get("q") || "").trim().toLowerCase();
+            const lim = Number(qs.get("limit") || 200);
+            const filtered = all.filter(r => {
+              if (month && !q) {
+                const d = String(r[df] || r.filing_date || r.trade_date || "");
+                if (d.slice(0, 7) !== month) return false;
+              }
+              if (ch && ch !== "all" && String(r.chamber || "").toLowerCase() !== ch) return false;
+              if (pa && pa !== "ALL" && String(r.party || "").toUpperCase() !== pa) return false;
+              if (si && si !== "ALL") {
+                const rs = String(r.side || "").toUpperCase();
+                if (si === "BUY" || si === "PURCHASE") { if (rs !== "BUY") return false; }
+                else if (si === "SELL" || si === "SALE") { if (rs !== "SELL") return false; }
+                else if (rs !== si) return false;
+              }
+              if (q) {
+                const hay = (String(r.politician || "") + " " + String(r.ticker || "") + " " + String(r.asset || "")).toLowerCase();
+                if (hay.indexOf(q) < 0) return false;
+              }
+              return true;
+            });
+            markSnap();
+            return {
+              data: filtered.slice(0, lim),
+              meta: { total: filtered.length, count: Math.min(filtered.length, lim) },
+              source: "snapshot (4,609 trades)",
+              asof: j.asof || U.nowIso()
+            };
+          });
+        }
+
+        if (clean.endsWith("/congress/months")) {
+          const by = (qs.get("by") || "filing").toLowerCase() === "trade" ? "trade_date" : "filing_date";
+          return loadAllWire().then(j => {
+            const counts = {};
+            const names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+            ((j && j.data) || []).forEach(r => {
+              const d = String(r[by] || r.filing_date || r.trade_date || "");
+              if (d.length >= 7) {
+                const m = d.slice(0, 7);
+                counts[m] = (counts[m] || 0) + 1;
+              }
+            });
+            const months = Object.keys(counts).sort().reverse().map(m => ({
+              month: m,
+              year: Number(m.slice(0, 4)),
+              month_num: Number(m.slice(5, 7)),
+              label: (names[Number(m.slice(5, 7)) - 1] || "") + " " + m.slice(0, 4),
+              count: counts[m]
+            }));
+            markSnap();
+            return { data: months, by: by === "trade_date" ? "trade" : "filing", source: "snapshot", asof: j.asof || U.nowIso() };
+          });
+        }
+
+        if (clean.indexOf("/congress/holders/") >= 0) {
+          const tkr = decodeURIComponent(clean.split("/congress/holders/")[1] || "").toUpperCase();
+          return loadAllWire().then(j => {
+            const byPol = {};
+            ((j && j.data) || []).forEach(r => {
+              if (String(r.ticker || "").toUpperCase() !== tkr) return;
+              const k = r.politician || "Unknown";
+              if (!byPol[k]) {
+                byPol[k] = {
+                  name: k, party: r.party, chamber: r.chamber, state_district: r.state_district,
+                  bioguide_id: r.bioguide_id, photo_url: r.photo_url, trades: 0, buys: 0, sells: 0, last_date: null
+                };
+              }
+              byPol[k].trades++;
+              if (r.side === "BUY") byPol[k].buys++; else byPol[k].sells++;
+              if (r.trade_date && (!byPol[k].last_date || r.trade_date > byPol[k].last_date)) byPol[k].last_date = r.trade_date;
+            });
+            const list = Object.values(byPol).sort((a, b) => b.trades - a.trades);
+            markSnap();
+            return { data: { ticker: tkr, total_politicians: list.length, politicians: list, holders: list }, source: "snapshot", asof: j.asof || U.nowIso() };
+          });
+        }
+
+        if (clean.endsWith("/congress/politician")) {
+          const name = (qs.get("name") || "").trim().toLowerCase();
+          return loadAllWire().then(j => {
+            const trades = ((j && j.data) || []).filter(r => String(r.politician || "").toLowerCase() === name);
+            const first = trades[0] || {};
+            const buys = trades.filter(r => r.side === "BUY").length;
+            const sells = trades.filter(r => r.side === "SELL").length;
+            const byTk = {};
+            trades.forEach(r => {
+              if (!r.ticker) return;
+              if (!byTk[r.ticker]) byTk[r.ticker] = { ticker: r.ticker, trades: 0, buys: 0, sells: 0, last_date: r.trade_date };
+              byTk[r.ticker].trades++;
+              if (r.side === "BUY") byTk[r.ticker].buys++; else byTk[r.ticker].sells++;
+            });
+            markSnap();
+            return {
+              data: {
+                name: first.politician || qs.get("name"),
+                party: first.party, chamber: first.chamber, state_district: first.state_district,
+                bioguide_id: first.bioguide_id, photo_url: first.photo_url,
+                total_trades: trades.length, buys: buys, sells: sells,
+                trades: trades.slice(0, 120),
+                top_tickers: Object.values(byTk).sort((a, b) => b.trades - a.trades).slice(0, 20)
+              },
+              source: "snapshot", asof: j.asof || U.nowIso()
+            };
+          });
+        }
+
         let snapFile = null;
-        if (clean.endsWith("/congress/months")) snapFile = "snapshot/months.json";
-        else if (clean.endsWith("/congress/summary")) snapFile = "snapshot/summary.json";
+        if (clean.endsWith("/congress/summary")) snapFile = "snapshot/summary.json";
         else if (clean.endsWith("/congress/sectors")) snapFile = "snapshot/sectors.json";
         else if (clean.endsWith("/congress/sector")) snapFile = "snapshot/sector.json";
-        else if (clean.endsWith("/congress/wire")) snapFile = "snapshot/wire.json";
         if (snapFile) {
           return U.fetchJson(snapFile, 8000).then(j => {
-            status.congressLive.state = "OK";
-            status.congressLive.lastSuccess = U.nowIso();
-            status.congressLive.error = null;
-            status.congressLive.fallback = "static snapshot";
-            emit();
+            markSnap();
             return j;
           }).catch(() => {
             status.congressLive.state = "ERROR";
