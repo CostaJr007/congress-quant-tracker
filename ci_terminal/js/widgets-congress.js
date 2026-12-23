@@ -797,7 +797,7 @@ window.GMT = window.GMT || {};
       const allChip = el("button", {
         class: "mchip" + (!p.wireMonth ? " on" : ""),
         text: "✦ ALL MONTHS",
-        onclick: () => { p.wireMonth = null; G.app.savePrefs(); G.app.loadReturns(); }
+        onclick: () => { p.wireMonth = ""; G.app.savePrefs(); G.app.loadReturns(); }
       });
       chips.appendChild(allChip);
       const months = G.datasets.congressMonths || [];
@@ -825,6 +825,14 @@ window.GMT = window.GMT || {};
       }
       if (err) {
         body.appendChild(el("div", { class: "pad", style: "color:var(--dn)", text: "> " + err }));
+        return;
+      }
+      if (data && data.offline) {
+        body.appendChild(el("div", {
+          class: "pad",
+          style: "color:var(--org);line-height:1.5",
+          text: "> live return pricing (yfinance) requires the FastAPI backend. Static snapshot mode shows all 4,609 disclosures, politician books, holders, and sector desk."
+        }));
         return;
       }
       if (!data || !data.rows || !data.rows.length) {
@@ -1050,6 +1058,14 @@ window.GMT = window.GMT || {};
       body.appendChild(bar);
 
       const s = (chart && chart.series) || [];
+      if (chart && chart.offline) {
+        body.appendChild(el("div", {
+          class: "pad",
+          style: "color:var(--org);line-height:1.5",
+          text: "> live daily candles for " + tk + " require the FastAPI backend (static snapshot mode)."
+        }));
+        return;
+      }
       if (s.length < 2) {
         body.appendChild(el("div", { class: "pad dim", text: "> chart loading for " + tk + "…" }));
         return;

@@ -228,7 +228,18 @@ window.GMT = window.GMT || {};
         const loadAllWire = () => {
           if (!CongressLive._snapWirePromise) {
             CongressLive._snapWirePromise = U.fetchJson("snapshot/wire_all.json", 12000)
-              .catch(() => U.fetchJson("snapshot/wire.json", 8000));
+              .catch(() => U.fetchJson("snapshot/wire.json", 8000))
+              .then(j => {
+                // Rewrite backend-only /politicians/*.jpg paths so static hosting avoids 404 storms
+                if (j && Array.isArray(j.data)) {
+                  j.data.forEach(r => {
+                    if (r.photo_url && String(r.photo_url).startsWith("/politicians/") && r.bioguide_id) {
+                      r.photo_url = "https://unitedstates.github.io/images/congress/225x275/" + r.bioguide_id + ".jpg";
+                    }
+                  });
+                }
+                return j;
+              });
           }
           return CongressLive._snapWirePromise;
         };
@@ -249,8 +260,11 @@ window.GMT = window.GMT || {};
             const ch = (qs.get("chamber") || "").toLowerCase();
             const pa = (qs.get("party") || "").toUpperCase();
             const si = (qs.get("side") || "").toUpperCase();
+            const tag = (qs.get("tag") || "").toLowerCase();
+            const minScore = qs.get("min_score") != null && qs.get("min_score") !== "" ? Number(qs.get("min_score")) : null;
             const q = (qs.get("q") || "").trim().toLowerCase();
             const lim = Number(qs.get("limit") || 200);
+            const offset = Number(qs.get("offset") || 0);
             const filtered = all.filter(r => {
               if (month && !q) {
                 const d = String(r[df] || r.filing_date || r.trade_date || "");
@@ -264,17 +278,26 @@ window.GMT = window.GMT || {};
                 else if (si === "SELL" || si === "SALE") { if (rs !== "SELL") return false; }
                 else if (rs !== si) return false;
               }
+              if (tag && String(r.tag || "").toLowerCase() !== tag) return false;
+              if (minScore != null && !isNaN(minScore) && Number(r.score || 0) < minScore) return false;
               if (q) {
                 const hay = (String(r.politician || "") + " " + String(r.ticker || "") + " " + String(r.asset || "")).toLowerCase();
                 if (hay.indexOf(q) < 0) return false;
               }
               return true;
             });
+            const page = filtered.slice(offset, offset + lim);
             markSnap();
             return {
-              data: filtered.slice(0, lim),
-              meta: { total: filtered.length, count: Math.min(filtered.length, lim) },
-              source: "snapshot (4,609 trades)",
+              data: page,
+              total: filtered.length,
+              count: page.length,
+              month: month || null,
+              date_field: df === "trade_date" ? "trade" : "filing",
+              offset: offset,
+              limit: lim,
+              mode: "SNAPSHOT",
+              source: "snapshot (" + all.length.toLocaleString() + " trades)",
               asof: j.asof || U.nowIso()
             };
           });
@@ -300,7 +323,7 @@ window.GMT = window.GMT || {};
               count: counts[m]
             }));
             markSnap();
-            return { data: months, by: by === "trade_date" ? "trade" : "filing", source: "snapshot", asof: j.asof || U.nowIso() };
+            return { data: months, by: by === "trade_date" ? "trade" : "filing", mode: "SNAPSHOT", source: "snapshot", asof: j.asof || U.nowIso() };
           });
         }
 
@@ -308,52 +331,159 @@ window.GMT = window.GMT || {};
           const tkr = decodeURIComponent(clean.split("/congress/holders/")[1] || "").toUpperCase();
           return loadAllWire().then(j => {
             const byPol = {};
+            let totalTrades = 0, buyCount = 0, sellCount = 0, buyVol = 0, sellVol = 0;
+            let assetName = tkr, assetSector = "";
             ((j && j.data) || []).forEach(r => {
               if (String(r.ticker || "").toUpperCase() !== tkr) return;
+              totalTrades++;
+              if (r.asset && assetName === tkr) assetName = r.asset;
+              if (r.sector && !assetSector) assetSector = r.sector;
+              const isBuy = String(r.side || "").toUpperCase() === "BUY";
+              let mid = 0;
+              const vmin = Number(r.value_min || 0), vmax = Number(r.value_max || 0);
+              if (vmin > 0 && vmax > 0) mid = (vmin + vmax) / 2;
+              else if (vmin > 0) mid = vmin;
+              else if (vmax > 0) mid = vmax;
+              if (isBuy) { buyCount++; buyVol += mid; } else { sellCount++; sellVol += mid; }
               const k = r.politician || "Unknown";
               if (!byPol[k]) {
                 byPol[k] = {
                   name: k, party: r.party, chamber: r.chamber, state_district: r.state_district,
-                  bioguide_id: r.bioguide_id, photo_url: r.photo_url, trades: 0, buys: 0, sells: 0, last_date: null
+                  bioguide_id: r.bioguide_id, photo_url: r.photo_url,
+                  trades: 0, buys: 0, sells: 0, last_date: null, last_side: null
                 };
               }
               byPol[k].trades++;
-              if (r.side === "BUY") byPol[k].buys++; else byPol[k].sells++;
-              if (r.trade_date && (!byPol[k].last_date || r.trade_date > byPol[k].last_date)) byPol[k].last_date = r.trade_date;
+              if (isBuy) byPol[k].buys++; else byPol[k].sells++;
+              const td = r.trade_date || r.filing_date || "";
+              if (td && (!byPol[k].last_date || td >= byPol[k].last_date)) {
+                byPol[k].last_date = td;
+                byPol[k].last_side = r.side;
+              }
             });
             const list = Object.values(byPol).sort((a, b) => b.trades - a.trades);
+            const houseCount = list.filter(p => String(p.chamber || "").toLowerCase() === "house").length;
+            const senateCount = list.filter(p => String(p.chamber || "").toLowerCase() === "senate").length;
+            const totBS = buyCount + sellCount;
+            const buyPct = totBS ? Math.round((buyCount / totBS) * 1000) / 10 : 0;
+            const sellPct = totBS ? Math.round((sellCount / totBS) * 1000) / 10 : 0;
+            const pcRatio = buyCount ? Math.round((sellCount / buyCount) * 100) / 100 : (sellCount ? 9.99 : 0);
+            const sentiment = buyPct >= 65 ? "BULLISH" : (buyPct <= 35 ? "BEARISH" : "NEUTRAL");
+            const sentimentColor = buyPct >= 65 ? "#00C176" : (buyPct <= 35 ? "#FF4D4F" : "#FFA028");
             markSnap();
-            return { data: { ticker: tkr, total_politicians: list.length, politicians: list, holders: list }, source: "snapshot", asof: j.asof || U.nowIso() };
+            return {
+              data: {
+                ticker: tkr,
+                name: assetName,
+                sector: assetSector || "—",
+                unique_politicians: list.length,
+                total_politicians: list.length,
+                house_count: houseCount,
+                senate_count: senateCount,
+                total_trades: totalTrades,
+                positioning: {
+                  sentiment: sentiment,
+                  sentiment_color: sentimentColor,
+                  put_call_ratio: pcRatio,
+                  buy_count: buyCount,
+                  sell_count: sellCount,
+                  buy_pct: buyPct,
+                  sell_pct: sellPct,
+                  buy_volume: Math.round(buyVol),
+                  sell_volume: Math.round(sellVol)
+                },
+                politicians: list,
+                holders: list
+              },
+              mode: "SNAPSHOT",
+              source: "snapshot",
+              asof: j.asof || U.nowIso()
+            };
           });
         }
 
         if (clean.endsWith("/congress/politician")) {
           const name = (qs.get("name") || "").trim().toLowerCase();
           return loadAllWire().then(j => {
-            const trades = ((j && j.data) || []).filter(r => String(r.politician || "").toLowerCase() === name);
+            const all = (j && j.data) || [];
+            let trades = all.filter(r => String(r.politician || "").toLowerCase() === name);
+            if (!trades.length && name) {
+              trades = all.filter(r => String(r.politician || "").toLowerCase().indexOf(name) >= 0);
+            }
+            trades = trades.slice().sort((a, b) => String(b.trade_date || b.filing_date || "").localeCompare(String(a.trade_date || a.filing_date || "")));
             const first = trades[0] || {};
-            const buys = trades.filter(r => r.side === "BUY").length;
-            const sells = trades.filter(r => r.side === "SELL").length;
             const byTk = {};
             trades.forEach(r => {
-              if (!r.ticker) return;
-              if (!byTk[r.ticker]) byTk[r.ticker] = { ticker: r.ticker, trades: 0, buys: 0, sells: 0, last_date: r.trade_date };
-              byTk[r.ticker].trades++;
-              if (r.side === "BUY") byTk[r.ticker].buys++; else byTk[r.ticker].sells++;
+              const tk = r.ticker;
+              if (!tk) return;
+              if (!byTk[tk]) {
+                byTk[tk] = {
+                  ticker: tk, trades: 0, buys: 0, sells: 0,
+                  last_trade_date: null, last_filing_date: null, last_side: null
+                };
+              }
+              byTk[tk].trades++;
+              if (String(r.side || "").toUpperCase() === "BUY") byTk[tk].buys++; else byTk[tk].sells++;
+              const td = r.trade_date || "";
+              const fd = r.filing_date || "";
+              if (td && (!byTk[tk].last_trade_date || td >= byTk[tk].last_trade_date)) {
+                byTk[tk].last_trade_date = td;
+                byTk[tk].last_side = r.side;
+              }
+              if (fd && (!byTk[tk].last_filing_date || fd >= byTk[tk].last_filing_date)) {
+                byTk[tk].last_filing_date = fd;
+              }
             });
+            const tickersList = Object.values(byTk).sort((a, b) => String(b.last_trade_date || "").localeCompare(String(a.last_trade_date || "")));
             markSnap();
             return {
               data: {
                 name: first.politician || qs.get("name"),
                 party: first.party, chamber: first.chamber, state_district: first.state_district,
                 bioguide_id: first.bioguide_id, photo_url: first.photo_url,
-                total_trades: trades.length, buys: buys, sells: sells,
-                trades: trades.slice(0, 120),
-                top_tickers: Object.values(byTk).sort((a, b) => b.trades - a.trades).slice(0, 20)
+                trades_total: trades.length,
+                unique_tickers: tickersList.length,
+                tickers: tickersList,
+                recent_trades: trades.slice(0, 120)
               },
-              source: "snapshot", asof: j.asof || U.nowIso()
+              mode: "SNAPSHOT",
+              source: "snapshot",
+              asof: j.asof || U.nowIso()
             };
           });
+        }
+
+        if (clean.endsWith("/congress/returns")) {
+          const mode = (qs.get("mode") || "member").toLowerCase();
+          markSnap();
+          return {
+            data: {
+              mode: mode,
+              scored: 0,
+              skipped: 0,
+              tickers_priced: 0,
+              rows: [],
+              offline: true
+            },
+            mode: "SNAPSHOT",
+            source: "snapshot (live pricing API offline)",
+            asof: U.nowIso()
+          };
+        }
+
+        if (clean.indexOf("/api/terminal/market/") >= 0) {
+          const tkr = decodeURIComponent(clean.split("/api/terminal/market/")[1] || "").toUpperCase();
+          markSnap();
+          return {
+            data: {
+              ticker: tkr,
+              series: [],
+              offline: true
+            },
+            mode: "SNAPSHOT",
+            source: "snapshot (live price API offline)",
+            asof: U.nowIso()
+          };
         }
 
         let snapFile = null;

@@ -76,6 +76,7 @@ window.GMT = window.GMT || {};
     setFocus(sym) {
       G.state.prefs.focus = sym;
       G.state.prefs.focusTicker = sym;
+      G.state.prefs.focusTradePrice = null;
       app.savePrefs();
       let wid = "ticker";
       if (G.datasets.stocks && G.datasets.stocks.find(s => s.t === sym)) wid = "heat";
@@ -110,7 +111,11 @@ window.GMT = window.GMT || {};
         jobs.push(G.data.Hub.getCongress("chart", tk, { from_date: txDate || null }).then(r => {
           G.datasets.focusChart = r.data; G.prov.focusChart = r.prov;
           app.rerender("focuschart");
-        }).catch(err => console.warn("chart", err)));
+        }).catch(err => {
+          console.warn("chart", err);
+          G.datasets.focusChart = { ticker: tk, series: [], offline: true };
+          app.rerender("focuschart");
+        }));
       }
       if (pol) {
         jobs.push(G.data.Hub.getCongress("politician", pol).then(r => {
@@ -137,6 +142,8 @@ window.GMT = window.GMT || {};
       }).catch(err => {
         G.datasets.congressMonths = [];
         G.state.wireError = String(err && err.message || err);
+        const p = G.state.prefs;
+        if (p.wireMonth === null || p.wireMonth === undefined) p.wireMonth = "";
       });
     },
 
@@ -237,9 +244,7 @@ window.GMT = window.GMT || {};
         G.data.Hub.getCongress("summary").then(r => { G.datasets.congressSummary = r.data; G.prov.congressSummary = r.prov; }).catch(() => {}),
         G.data.Hub.getCongress("sectors").then(r => { G.datasets.sectorList = r.data; G.prov.sectorList = r.prov; }).catch(() => {}),
         app.loadCongressWire(),
-        app.loadSectorDesk(G.state.prefs.sectorFilter),
-        // returns can be slow first time — don't block wire
-        app.loadReturns()
+        app.loadSectorDesk(G.state.prefs.sectorFilter)
       ]));
     },
 
