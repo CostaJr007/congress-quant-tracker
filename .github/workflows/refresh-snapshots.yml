@@ -25,7 +25,7 @@ jobs:
         run: pip install -e .
 
       - name: Refresh market datasets & daily candles
-        run: python scripts/export_terminal_snapshots.py --market-only --chart-limit 150
+        run: python scripts/export_terminal_snapshots.py --market-only --chart-limit 800
 
       - name: Commit updated snapshots
         run: |
