@@ -60,6 +60,9 @@ window.GMT = window.GMT || {};
     const usedSlots = {};
     events.forEach(ev => {
       if (!ev || !ev.date) return;
+      // Do not pile pre-window historical trades onto bar 0 when zoomed (1M/3M/6M)
+      if (s[0] && ev.date < s[0].d) return;
+      if (s[n - 1] && ev.date > s[n - 1].d) return;
       let mi = -1;
       for (let i = 0; i < n; i++) {
         if (s[i].d === ev.date) { mi = i; break; }

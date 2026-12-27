@@ -349,7 +349,7 @@ window.GMT = window.GMT || {};
               if (r.sector && !assetSector) assetSector = r.sector;
               const isBuy = String(r.side || "").toUpperCase() === "BUY";
               let mid = 0;
-              const vmin = Number(r.value_min || 0), vmax = Number(r.value_max || 0);
+              const vmin = Number(r.amount_min || r.value_min || 0), vmax = Number(r.amount_max || r.value_max || 0);
               if (vmin > 0 && vmax > 0) mid = (vmin + vmax) / 2;
               else if (vmin > 0) mid = vmin;
               else if (vmax > 0) mid = vmax;
@@ -365,7 +365,7 @@ window.GMT = window.GMT || {};
               byPol[k].trades++;
               if (isBuy) byPol[k].buys++; else byPol[k].sells++;
               const td = r.trade_date || r.filing_date || "";
-              if (td && (!byPol[k].last_date || td >= byPol[k].last_date)) {
+              if (td && (!byPol[k].last_date || td > byPol[k].last_date)) {
                 byPol[k].last_date = td;
                 byPol[k].last_side = r.side;
               }
@@ -439,12 +439,12 @@ window.GMT = window.GMT || {};
               if (String(r.side || "").toUpperCase() === "BUY") byTk[tk].buys++; else byTk[tk].sells++;
               const td = r.trade_date || "";
               const fd = r.filing_date || "";
-              if (td && (!byTk[tk].last_trade_date || td >= byTk[tk].last_trade_date)) {
+              if (td && (!byTk[tk].last_trade_date || td > byTk[tk].last_trade_date)) {
                 byTk[tk].last_trade_date = td;
                 byTk[tk].last_side = r.side;
                 byTk[tk].last_position_hint = r.position_hint || null;
               }
-              if (fd && (!byTk[tk].last_filing_date || fd >= byTk[tk].last_filing_date)) {
+              if (fd && (!byTk[tk].last_filing_date || fd > byTk[tk].last_filing_date)) {
                 byTk[tk].last_filing_date = fd;
               }
             });
@@ -458,7 +458,7 @@ window.GMT = window.GMT || {};
                 trades_total: trades.length,
                 unique_tickers: tickersList.length,
                 tickers: tickersList,
-                recent_trades: trades.slice(0, 120)
+                recent_trades: trades
               },
               mode: "SNAPSHOT",
               source: "snapshot",

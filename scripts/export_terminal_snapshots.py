@@ -189,8 +189,14 @@ def export_daily_charts(tickers: list[str], sessions: int = 180) -> int:
     return ok
 
 
-def export_from_db(chart_limit: int, return_months: int) -> None:
+def export_from_db(
+    chart_limit: int,
+    return_months: int,
+    skip_charts: bool = False,
+    skip_returns: bool = False,
+) -> None:
     from server.deps import get_db
+    from congress_quant_tracker.database.models import OptionsTrade, Trade
     from congress_quant_tracker.enrichers.terminal_congress import (
         build_months,
         build_returns_leaderboard,
@@ -217,9 +223,60 @@ def export_from_db(chart_limit: int, return_months: int) -> None:
             if not rows or (total and len(wire_rows) >= total) or len(rows) < page_size:
                 break
             offset += len(rows)
+
+        # Attach exact asset_class (from options_trades + XX*), sale_scope, and chronological position_hint
+        opt_ids = {r[0] for r in session.query(OptionsTrade.trade_id).all()}
+        notes_by_id = {rid: (n or "") for rid, n in session.query(Trade.id, Trade.notes).all()}
+        for r in wire_rows:
+            tk = str(r.get("ticker") or "").upper()
+            if r.get("id") in opt_ids:
+                r["asset_class"] = "option"
+            elif tk.startswith("XX") and len(tk) >= 5:
+                r["asset_class"] = "bond"
+            else:
+                r["asset_class"] = "stock"
+            notes = notes_by_id.get(r.get("id"), "")
+            if ";sale_partial" in notes:
+                r["sale_scope"] = "partial"
+            elif ";sale_full" in notes:
+                r["sale_scope"] = "full"
+            else:
+                r["sale_scope"] = r.get("sale_scope")
+
+        seen_buy: set[tuple[str, str]] = set()
+        for r in sorted(
+            wire_rows,
+            key=lambda x: (str(x.get("trade_date") or x.get("filing_date") or ""), x.get("id") or 0),
+        ):
+            pol_k = str(r.get("politician") or "").strip().lower()
+            tk_k = str(r.get("ticker") or "").strip().upper()
+            side = str(r.get("side") or "").upper()
+            tx = str(r.get("transaction_type") or "").lower()
+            if "exch" in tx:
+                r["position_hint"] = "exchange"
+            elif side == "BUY":
+                r["position_hint"] = "add" if (pol_k, tk_k) in seen_buy else "new_2y"
+                if tk_k:
+                    seen_buy.add((pol_k, tk_k))
+            elif side == "SELL":
+                sc = r.get("sale_scope")
+                r["position_hint"] = "partial_exit" if sc == "partial" else ("full_exit" if sc == "full" else None)
+            else:
+                r["position_hint"] = None
+
         wire = {**wire_meta, "data": wire_rows, "total": len(wire_rows), "count": len(wire_rows)}
         _write_json(SNAP_DIR / "wire_all.json", wire)
-        print(f"[db] wire_all.json: {len(wire_rows)} rows")
+        print(f"[db] wire_all.json: {len(wire_rows)} rows (enriched with asset_class/sale_scope/position_hint)")
+
+        # 1b. Dashboard snapshot (powers alert-strip.js)
+        try:
+            from server.routers.core import api_dashboard
+
+            dash = api_dashboard()
+            _write_json(SNAP_DIR / "dashboard.json", dash)
+            print(f"[db] dashboard.json: {len(dash.get('featured_alerts') or [])} featured alerts")
+        except Exception as e:
+            print(f"[db] dashboard.json: WARN {e}")
 
         # 2. Months & summary
         months = build_months(session, by="filing")
@@ -244,26 +301,28 @@ def export_from_db(chart_limit: int, return_months: int) -> None:
         print(f"[db] sectors: {len(sec_rows)} sector detail files")
 
         # 4. Daily candles for top traded tickers + alerts
-        tickers = _pick_tickers_from_wire(wire_rows, limit=chart_limit)
-        export_daily_charts(tickers, sessions=180)
+        if not skip_charts:
+            tickers = _pick_tickers_from_wire(wire_rows, limit=chart_limit)
+            export_daily_charts(tickers, sessions=180)
 
         # 5. Precomputed returns leaderboard (member mode) for recent months + ALL
-        RETURNS_DIR.mkdir(parents=True, exist_ok=True)
-        month_list = [m.get("month") for m in (months.get("data") or []) if m.get("month")][:return_months]
-        for ym in month_list:
+        if not skip_returns:
+            RETURNS_DIR.mkdir(parents=True, exist_ok=True)
+            month_list = [m.get("month") for m in (months.get("data") or []) if m.get("month")][:return_months]
+            for ym in month_list:
+                try:
+                    ret = build_returns_leaderboard(session, month=ym, date_field="filing", mode="member", limit=40)
+                    _write_json(RETURNS_DIR / f"{ym}.json", ret)
+                    n_rows = len((ret.get("data") or {}).get("rows") or [])
+                    print(f"[returns] {ym}: {n_rows} members")
+                except Exception as e:
+                    print(f"[returns] {ym}: WARN {e}")
             try:
-                ret = build_returns_leaderboard(session, month=ym, date_field="filing", mode="member", limit=40)
-                _write_json(RETURNS_DIR / f"{ym}.json", ret)
-                n_rows = len((ret.get("data") or {}).get("rows") or [])
-                print(f"[returns] {ym}: {n_rows} members")
+                ret_all = build_returns_leaderboard(session, month=None, date_field="filing", mode="member", limit=40)
+                _write_json(SNAP_DIR / "returns_all.json", ret_all)
+                print(f"[returns] all: {len((ret_all.get('data') or {}).get('rows') or [])} members")
             except Exception as e:
-                print(f"[returns] {ym}: WARN {e}")
-        try:
-            ret_all = build_returns_leaderboard(session, month=None, date_field="filing", mode="member", limit=40)
-            _write_json(SNAP_DIR / "returns_all.json", ret_all)
-            print(f"[returns] all: {len((ret_all.get('data') or {}).get('rows') or [])} members")
-        except Exception as e:
-            print(f"[returns] all: WARN {e}")
+                print(f"[returns] all: WARN {e}")
     finally:
         session.close()
 
@@ -274,6 +333,8 @@ def main() -> int:
     ap.add_argument("--chart-limit", type=int, default=150, help="Max tickers for daily OHLCV charts")
     ap.add_argument("--return-months", type=int, default=6, help="Number of recent months to precompute returns for")
     ap.add_argument("--skip-market", action="store_true", help="Skip market datasets refresh")
+    ap.add_argument("--skip-charts", action="store_true", help="Skip daily OHLCV chart export")
+    ap.add_argument("--skip-returns", action="store_true", help="Skip returns leaderboard export")
     args = ap.parse_args()
 
     if not args.skip_market:
@@ -288,7 +349,12 @@ def main() -> int:
         tickers = _pick_tickers_from_wire(wire.get("data") or [], limit=args.chart_limit)
         export_daily_charts(tickers, sessions=180)
     else:
-        export_from_db(chart_limit=args.chart_limit, return_months=args.return_months)
+        export_from_db(
+            chart_limit=args.chart_limit,
+            return_months=args.return_months,
+            skip_charts=args.skip_charts,
+            skip_returns=args.skip_returns,
+        )
 
     return 0
 

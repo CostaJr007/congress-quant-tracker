@@ -121,6 +121,8 @@ window.GMT = window.GMT || {};
         jobs.push(G.data.Hub.getCongress("politician", pol).then(r => {
           G.datasets.polbook = r.data; G.prov.polbook = r.prov;
           app.rerender("polbook");
+          // Re-render focuschart so EST. VOL and trade markers match the newly loaded polbook
+          if (G.datasets.focusChart) app.rerender("focuschart");
         }));
       }
       const fl = U.$("#focus-label");

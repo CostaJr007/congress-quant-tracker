@@ -70,8 +70,14 @@ window.GMT = window.GMT || {};
       p.focusTicker = t.ticker;
     }
     if (t.representative) p.focusPolitician = t.representative;
-    if (t.transaction_date) p.focusTradeDate = t.transaction_date;
-    if (t.transaction_type) p.focusTradeType = sideInfo(t.transaction_type).label;
+    p.focusTradeDate = t.transaction_date || null;
+    p.focusTradePrice = null;
+    if (t.transaction_type) {
+      var raw = String(t.transaction_type).toLowerCase();
+      p.focusTradeType = (raw.indexOf("buy") >= 0 || raw.indexOf("purch") >= 0) ? "BUY" : "SELL";
+    } else {
+      p.focusTradeType = null;
+    }
     G.app.savePrefs();
     if (typeof G.app.onCongressFocus === "function") {
       G.app.onCongressFocus();

@@ -55,20 +55,29 @@ def run_update() -> dict:
         senate = {"trades_added": 0, "trades_fetched": 0, "strategy_used": "failed", "errors": 1, "fatal": str(e)[:300]}
     print("Senate done:", {k: senate.get(k) for k in ("strategy_used", "trades_fetched", "trades_added", "trades_scored")})
 
+    enriched = 0
+    enrich_err = None
     session = get_session(get_engine(settings.DATABASE_URL))
     try:
         enriched = CompanyEnricher().enrich_all_tickers_in_db(session)
+    except Exception as e:
+        print(f"[Daily] CompanyEnricher FAILED: {e}")
+        traceback.print_exc()
+        enrich_err = str(e)[:300]
     finally:
         session.close()
     print(f"Companies enriched: {enriched}")
 
+    has_fatal = bool(house.get("fatal") or senate.get("fatal") or enrich_err)
     summary = {
         "house": house,
         "senate": senate,
         "companies_enriched": enriched,
+        "enrich_error": enrich_err,
+        "ok": not has_fatal,
     }
     print("\n" + "=" * 60)
-    print("Update completed successfully!")
+    print("Update completed with warnings!" if has_fatal else "Update completed successfully!")
     print(f"  House: +{house.get('trades_added', 0)} trades, {house.get('pdfs_parsed', 0)} PDFs parsed")
     print(f"  Senate: +{senate.get('trades_added', 0)} trades via {senate.get('strategy_used', '?')}")
     print(f"  Companies enriched: {enriched}")

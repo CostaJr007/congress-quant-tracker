@@ -31,15 +31,37 @@ def _state_district(pol: Optional[Politician]) -> str:
     return pol.state or ""
 
 
-def trade_row(trade: Trade, pol: Optional[Politician] = None) -> dict[str, Any]:
+def trade_row(
+    trade: Trade,
+    pol: Optional[Politician] = None,
+    option_trade_ids: Optional[set[int]] = None,
+) -> dict[str, Any]:
     pol = pol or trade.politician
-    side = "BUY" if (trade.transaction_type or "").lower() in ("buy", "purchase", "p") else "SELL"
+    tx_low = (trade.transaction_type or "").lower()
+    side = "BUY" if tx_low in ("buy", "purchase", "p") else "SELL"
+    tk = (trade.ticker or "").upper() or None
+    notes = trade.notes or ""
+    sale_scope = (
+        "partial"
+        if ";sale_partial" in notes
+        else ("full" if ";sale_full" in notes else None)
+    )
+    if (option_trade_ids is not None and trade.id in option_trade_ids) or (
+        (trade.asset_type or "").lower() == "option"
+    ):
+        asset_class = "option"
+    elif tk and tk.startswith("XX") and len(tk) >= 5:
+        asset_class = "bond"
+    else:
+        asset_class = "stock"
     return {
         "id": trade.id,
-        "ticker": (trade.ticker or "").upper() or None,
+        "ticker": tk,
         "asset": trade.asset_name,
         "side": side,
         "transaction_type": side,
+        "sale_scope": sale_scope,
+        "asset_class": asset_class,
         "trade_date": str(trade.trade_date) if trade.trade_date else None,
         "filing_date": str(trade.filing_date) if trade.filing_date else None,
         "amount_min": trade.value_min,
@@ -389,10 +411,14 @@ def list_sectors(session) -> dict[str, Any]:
         if sec and str(sec).strip():
             counts[str(sec).strip()] += int(n or 0)
 
-    # Ticker map fallback — count trades whose ticker maps to a known sector
+    # Ticker map fallback — ONLY count trades without DB sector to avoid double-counting
     ticker_rows = (
         session.query(Trade.ticker, func.count(Trade.id))
-        .filter(Trade.ticker.isnot(None), Trade.ticker != "")
+        .filter(
+            (Trade.sector.is_(None)) | (Trade.sector == ""),
+            Trade.ticker.isnot(None),
+            Trade.ticker != "",
+        )
         .group_by(Trade.ticker)
         .all()
     )
@@ -581,23 +607,43 @@ def build_politician(session, name: str) -> dict[str, Any]:
                 "source": "sqlite",
             }
 
+    from congress_quant_tracker.database.models import OptionsTrade
+
     trades = (
         session.query(Trade)
         .filter(Trade.politician_id == pol.id)
         .order_by(desc(Trade.trade_date), desc(Trade.id))
         .all()
     )
-    rows = [trade_row(t, pol) for t in trades[:200]]
+    opt_ids = {
+        r[0]
+        for r in session.query(OptionsTrade.trade_id)
+        .filter(OptionsTrade.trade_id.in_([t.id for t in trades]))
+        .all()
+    } if trades else set()
+
+    rows = [trade_row(t, pol, option_trade_ids=opt_ids) for t in trades]
+    # Compute chronological position_hint per ticker
+    seen_buy: set[str] = set()
+    for r in sorted(rows, key=lambda x: (x.get("trade_date") or x.get("filing_date") or "", x.get("id") or 0)):
+        tk_u = (r.get("ticker") or "").upper()
+        if r.get("side") == "BUY":
+            r["position_hint"] = "add" if tk_u in seen_buy else "new_2y"
+            if tk_u:
+                seen_buy.add(tk_u)
+        else:
+            sc = r.get("sale_scope")
+            r["position_hint"] = "partial_exit" if sc == "partial" else ("full_exit" if sc == "full" else None)
 
     by_tk: dict[str, dict] = {}
-    for t in trades:
-        if not t.ticker:
+    for r in rows:
+        tk = r.get("ticker")
+        if not tk:
             continue
-        tk = t.ticker.upper()
         e = by_tk.get(tk)
-        td = str(t.trade_date) if t.trade_date else None
-        fd = str(t.filing_date) if t.filing_date else None
-        side = "BUY" if (t.transaction_type or "").lower() == "buy" else "SELL"
+        td = r.get("trade_date")
+        fd = r.get("filing_date")
+        side = r.get("side") or "SELL"
         if not e:
             e = {
                 "ticker": tk,
@@ -605,35 +651,37 @@ def build_politician(session, name: str) -> dict[str, Any]:
                 "buys": 0,
                 "sells": 0,
                 "volume": 0,
-                "sector": t.sector or resolve_sector(tk),
+                "sector": r.get("sector") or resolve_sector(tk),
+                "asset_class": r.get("asset_class") or "stock",
                 "last_trade_date": td,
                 "last_filing_date": fd,
                 "last_side": side,
+                "last_position_hint": r.get("position_hint"),
                 "first_trade_date": td,
             }
             by_tk[tk] = e
         e["trades"] += 1
-        e["volume"] += t.value_max or 0
+        vmin = float(r.get("amount_min") or 0)
+        vmax = float(r.get("amount_max") or 0)
+        e["volume"] += (vmin + vmax) / 2 if (vmin > 0 and vmax > 0) else (vmin or vmax)
         if side == "BUY":
             e["buys"] += 1
         else:
             e["sells"] += 1
         if not e.get("sector"):
-            e["sector"] = t.sector or resolve_sector(tk)
-        # trades are ordered desc by trade_date — first seen = latest
+            e["sector"] = r.get("sector") or resolve_sector(tk)
         if td and (not e.get("last_trade_date") or td > e["last_trade_date"]):
             e["last_trade_date"] = td
             e["last_side"] = side
+            e["last_position_hint"] = r.get("position_hint")
             if fd:
                 e["last_filing_date"] = fd
         if td and (not e.get("first_trade_date") or td < e["first_trade_date"]):
             e["first_trade_date"] = td
-        if fd and (not e.get("last_filing_date") or fd > (e.get("last_filing_date") or "")):
-            # keep latest filing seen if trade date missing
-            if not e.get("last_filing_date"):
-                e["last_filing_date"] = fd
+        if fd and not e.get("last_filing_date"):
+            e["last_filing_date"] = fd
 
-    tickers = sorted(by_tk.values(), key=lambda x: (-x["trades"], -x["volume"]))
+    tickers = sorted(by_tk.values(), key=lambda x: str(x.get("last_trade_date") or ""), reverse=True)
 
     return {
         "data": {
@@ -645,7 +693,7 @@ def build_politician(session, name: str) -> dict[str, Any]:
             "photo_url": pol.photo_url or (f"/politicians/{pol.bioguide_id}.jpg" if pol.bioguide_id else None),
             "trades_total": len(trades),
             "unique_tickers": len(tickers),
-            "tickers": tickers[:50],
+            "tickers": tickers,
             "recent_trades": rows,
         },
         "asof": _now_iso(),

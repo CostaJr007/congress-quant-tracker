@@ -27,6 +27,9 @@ window.GMT = window.GMT || {};
 
   function focusPol(name) {
     G.state.prefs.focusPolitician = name;
+    G.state.prefs.focusTradeDate = null;
+    G.state.prefs.focusTradeType = null;
+    G.state.prefs.focusTradePrice = null;
     G.app.savePrefs();
     G.app.onCongressFocus();
     G.inspector.open("politician", { name: name });
@@ -788,8 +791,8 @@ window.GMT = window.GMT || {};
           `<td class="num dim">${t.buys || 0}/${t.sells || 0}</td>` +
           `<td class="faint" style="text-align:right;padding-right:6px;white-space:nowrap">${U.esc(fmtDate(t.last_filing_date, true))}</td>`;
         tr.addEventListener("click", () => {
-          // open asset with this member's last trade date on chart
-          focusTicker(t.ticker, t.last_trade_date || t.last_filing_date || null);
+          // open asset with this member's last trade date and side on chart
+          focusTicker(t.ticker, t.last_trade_date || t.last_filing_date || null, t.last_side || null, null);
         });
         tb.appendChild(tr);
       });
@@ -804,7 +807,7 @@ window.GMT = window.GMT || {};
         const rt = el("table", { class: "tbl compact" });
         rt.innerHTML = "<thead><tr><th>TX DATE</th><th>FILED</th><th>SIDE</th><th>TKR</th><th>AMT</th><th>SCR</th></tr></thead>";
         const rtb = el("tbody");
-        shownTrades.forEach(t => {
+        shownTrades.slice(0, 200).forEach(t => {
           const tr = el("tr", { "data-click": "1" });
           tr.innerHTML =
             `<td class="num" style="font-weight:700">${U.esc(fmtDate(t.trade_date, true))}</td>` +
@@ -1316,7 +1319,6 @@ window.GMT = window.GMT || {};
       }
 
       const tradeEvents = allTickerTrades
-        .slice(0, 18)
         .map(t => ({
           date: String(t.trade_date).slice(0, 10),
           side: String(t.side || "").toUpperCase(),
@@ -1326,7 +1328,8 @@ window.GMT = window.GMT || {};
           price: findClose(String(t.trade_date).slice(0, 10)),
           amount: t.amount || ""
         }))
-        .sort((a, b) => a.date.localeCompare(b.date));
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .slice(-18);
 
       // Compact date + price chip strip for every plotted trade on this ticker
       if (tradeEvents.length) {
