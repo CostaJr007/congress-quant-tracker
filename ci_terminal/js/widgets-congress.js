@@ -774,12 +774,38 @@ window.GMT = window.GMT || {};
         return `<span class="${isBuy ? "up" : "dn"}" style="font-weight:800">${U.esc(s || "—")}</span>`;
       };
 
+      const fmtNetUsd = (v) => {
+        const av = Math.abs(v || 0);
+        if (av >= 1e6) return "$" + (av / 1e6).toFixed(1) + "M";
+        if (av >= 1e3) return "$" + Math.round(av / 1e3) + "K";
+        return "$" + Math.round(av);
+      };
+      const netCell = (t) => {
+        const bv = Number(t.buy_vol || 0), sv = Number(t.sell_vol || 0);
+        const net = Number(t.net_vol != null ? t.net_vol : (bv - sv));
+        const tip = `2Y EST (range mid): BUY ${fmtNetUsd(bv)} (${t.buys || 0}) − SELL ${fmtNetUsd(sv)} (${t.sells || 0}) = NET ${net >= 0 ? "+" : "−"}${fmtNetUsd(net)}. Excludes pre-2Y holdings.`;
+        if (t.last_position_hint === "full_exit") {
+          return `<span class="dn" style="font-weight:800" title="${tip}">CLOSED</span>`;
+        }
+        if (Math.abs(net) < 1000 && (bv > 0 || sv > 0)) {
+          return `<span class="dim" style="font-weight:700" title="${tip}">FLAT</span>`;
+        }
+        if (net > 0) {
+          const trimmed = t.last_side === "SELL";
+          return `<span style="color:${trimmed ? "#FFA028" : "#00C176"};font-weight:800" title="${tip}">+${fmtNetUsd(net)}</span>`;
+        }
+        if (net < 0) {
+          return `<span class="dn" style="font-weight:800" title="${tip}">−${fmtNetUsd(net)}</span>`;
+        }
+        return `<span class="faint" title="${tip}">—</span>`;
+      };
+
       /* per-ticker with last trade date */
       scroller.appendChild(el("div", {
-        class: "org", style: "font-size:9px;font-weight:800;padding:2px 2px 2px", text: "ASSETS (last trade)"
+        class: "org", style: "font-size:9px;font-weight:800;padding:2px 2px 2px", text: "ASSETS (last trade · 2Y net flow est.)"
       }));
       const tbl = el("table", { class: "tbl compact", style: "width:100%;font-size:10px" });
-      tbl.innerHTML = "<thead><tr><th>TKR</th><th>TX</th><th>SIDE</th><th>#</th><th>B/S</th><th style='text-align:right;padding-right:6px'>FILED</th></tr></thead>";
+      tbl.innerHTML = "<thead><tr><th>TKR</th><th>TX</th><th>SIDE</th><th>B/S</th><th style='text-align:right'>NET (2Y)</th><th style='text-align:right;padding-right:6px'>FILED</th></tr></thead>";
       const tb = el("tbody");
       shownTickers.forEach(t => {
         const tr = el("tr", { "data-click": "1", title: "open chart · last trade " + (t.last_trade_date || "—") });
@@ -787,8 +813,8 @@ window.GMT = window.GMT || {};
           `<td class="org" style="font-weight:800">${U.esc(t.ticker)}</td>` +
           `<td class="num" style="color:var(--ink);font-weight:700;white-space:nowrap">${U.esc(fmtDate(t.last_trade_date, true))}</td>` +
           `<td style="white-space:nowrap">${sideBadge(t.last_side, t.last_position_hint)}</td>` +
-          `<td class="num dim">${t.trades}</td>` +
           `<td class="num dim">${t.buys || 0}/${t.sells || 0}</td>` +
+          `<td class="num" style="text-align:right;white-space:nowrap">${netCell(t)}</td>` +
           `<td class="faint" style="text-align:right;padding-right:6px;white-space:nowrap">${U.esc(fmtDate(t.last_filing_date, true))}</td>`;
         tr.addEventListener("click", () => {
           // open asset with this member's last trade date and side on chart
@@ -1306,12 +1332,20 @@ window.GMT = window.GMT || {};
       });
       if (allTickerTrades.length) {
         const net = estBuyVol - estSellVol;
+        const latestTr = allTickerTrades.slice().sort((a, b) => String(b.trade_date || "").localeCompare(String(a.trade_date || "")))[0] || {};
+        const latestSide = String(latestTr.side || "").toUpperCase();
+        let stance = "FLAT", stanceCol = "#8A8A8A";
+        if (latestTr.position_hint === "full_exit") { stance = "CLOSED"; stanceCol = "#FF4D4F"; }
+        else if (net > 1000 && latestSide === "BUY") { stance = "ACCUMULATING"; stanceCol = "#00C176"; }
+        else if (net > 1000 && latestSide === "SELL") { stance = "TRIMMING"; stanceCol = "#FFA028"; }
+        else if (net < -1000) { stance = "NET SELLER"; stanceCol = "#FF4D4F"; }
         const netCol = net >= 0 ? "#00C176" : "#FF4D4F";
         const volRow = el("div", {
           style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:3px 8px;background:#080808;border-bottom:1px solid var(--line);font-size:10px"
         });
         volRow.innerHTML =
-          `<span class="faint" style="font-size:9px;font-weight:800" title="Official disclosures report dollar ranges; midpoint estimate only">EST. VOL (mid):</span>` +
+          `<span class="chip" style="font-size:9px;font-weight:800;color:${stanceCol};border-color:${stanceCol}" title="Estimated 2Y net flow stance (excludes pre-2Y holdings)">${stance}</span>` +
+          `<span class="faint" style="font-size:9px;font-weight:800" title="Official disclosures report dollar ranges; midpoint estimate only">EST. 2Y FLOW:</span>` +
           `<span style="color:#00C176;font-weight:800">▲ BUY ${fmtUsd(estBuyVol)} <span class="faint">(${estBuyN})</span></span>` +
           `<span style="color:#FF4D4F;font-weight:800">▼ SELL ${fmtUsd(estSellVol)} <span class="faint">(${estSellN})</span></span>` +
           `<span style="color:${netCol};font-weight:800">NET ${net >= 0 ? "+" : "−"}${fmtUsd(net)}</span>`;

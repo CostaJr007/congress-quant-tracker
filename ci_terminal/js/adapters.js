@@ -428,6 +428,7 @@ window.GMT = window.GMT || {};
               if (!byTk[tk]) {
                 byTk[tk] = {
                   ticker: tk, trades: 0, buys: 0, sells: 0,
+                  buy_vol: 0, sell_vol: 0, net_vol: 0,
                   last_trade_date: null, last_filing_date: null, last_side: null, last_position_hint: null,
                   asset_class: r.asset_class || (String(tk).startsWith("XX") ? "bond" : "stock"),
                   sector: r.sector || ""
@@ -436,7 +437,16 @@ window.GMT = window.GMT || {};
               if (r.asset_class === "option") byTk[tk].asset_class = "option";
               if (r.sector && !byTk[tk].sector) byTk[tk].sector = r.sector;
               byTk[tk].trades++;
-              if (String(r.side || "").toUpperCase() === "BUY") byTk[tk].buys++; else byTk[tk].sells++;
+              const vmin = Number(r.amount_min || r.value_min || 0), vmax = Number(r.amount_max || r.value_max || 0);
+              const mid = (vmin > 0 && vmax > 0) ? (vmin + vmax) / 2 : (vmin || vmax || 0);
+              if (String(r.side || "").toUpperCase() === "BUY") {
+                byTk[tk].buys++;
+                byTk[tk].buy_vol += mid;
+              } else {
+                byTk[tk].sells++;
+                byTk[tk].sell_vol += mid;
+              }
+              byTk[tk].net_vol = Math.round(byTk[tk].buy_vol - byTk[tk].sell_vol);
               const td = r.trade_date || "";
               const fd = r.filing_date || "";
               if (td && (!byTk[tk].last_trade_date || td > byTk[tk].last_trade_date)) {

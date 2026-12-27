@@ -650,6 +650,9 @@ def build_politician(session, name: str) -> dict[str, Any]:
                 "trades": 0,
                 "buys": 0,
                 "sells": 0,
+                "buy_vol": 0.0,
+                "sell_vol": 0.0,
+                "net_vol": 0.0,
                 "volume": 0,
                 "sector": r.get("sector") or resolve_sector(tk),
                 "asset_class": r.get("asset_class") or "stock",
@@ -663,11 +666,15 @@ def build_politician(session, name: str) -> dict[str, Any]:
         e["trades"] += 1
         vmin = float(r.get("amount_min") or 0)
         vmax = float(r.get("amount_max") or 0)
-        e["volume"] += (vmin + vmax) / 2 if (vmin > 0 and vmax > 0) else (vmin or vmax)
+        mid = (vmin + vmax) / 2 if (vmin > 0 and vmax > 0) else (vmin or vmax)
+        e["volume"] += mid
         if side == "BUY":
             e["buys"] += 1
+            e["buy_vol"] += mid
         else:
             e["sells"] += 1
+            e["sell_vol"] += mid
+        e["net_vol"] = round(e["buy_vol"] - e["sell_vol"])
         if not e.get("sector"):
             e["sector"] = r.get("sector") or resolve_sector(tk)
         if td and (not e.get("last_trade_date") or td > e["last_trade_date"]):
